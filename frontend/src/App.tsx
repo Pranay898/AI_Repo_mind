@@ -20,29 +20,84 @@ import {
   ExternalLink,
   ZoomIn,
   ZoomOut,
+  Maximize2,
   Copy,
   Check,
   Bot,
   KeyRound,
-  Terminal,
   Layers,
   Code,
   Sparkles,
   ArrowUp,
+  ArrowLeft,
   PanelLeft,
   PanelLeftClose,
   Plus,
   MessageSquare,
-  GitBranch
+  GitBranch,
+  Menu,
+  X
 } from 'lucide-react';
+import { sanitizeMermaid } from './lib/mermaidSanitizer';
 
-mermaid.initialize({
-  startOnLoad: false,
-  theme: 'dark',
-  securityLevel: 'loose',
-  suppressErrorRendering: true,
-  fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Mono", ui-monospace, monospace'
-});
+function configureMermaidTheme(isDark: boolean) {
+  mermaid.initialize({
+    startOnLoad: false,
+    theme: 'base',
+    securityLevel: 'loose',
+    suppressErrorRendering: true,
+    fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, system-ui, sans-serif',
+    themeVariables: isDark
+      ? {
+          darkMode: true,
+          background: 'transparent',
+          primaryColor: '#2B2125',
+          primaryTextColor: '#F5EFF1',
+          primaryBorderColor: '#A77D87',
+          secondaryColor: '#231D20',
+          secondaryTextColor: '#EAE2E5',
+          secondaryBorderColor: '#7D656D',
+          tertiaryColor: '#1D181B',
+          tertiaryTextColor: '#EAE2E5',
+          tertiaryBorderColor: '#3A3035',
+          lineColor: '#A77D87',
+          textColor: '#EAE2E5',
+          mainBkg: '#2B2125',
+          nodeBorder: '#A77D87',
+          clusterBkg: '#1D181B',
+          clusterBorder: '#3A3035',
+          titleColor: '#F5EFF1',
+          edgeLabelBackground: '#231D20',
+          attributeBackgroundColorOdd: '#241E21',
+          attributeBackgroundColorEven: '#1E191C',
+        }
+      : {
+          darkMode: false,
+          background: 'transparent',
+          primaryColor: '#F6EEF0',
+          primaryTextColor: '#30282C',
+          primaryBorderColor: '#895C68',
+          secondaryColor: '#F0ECEE',
+          secondaryTextColor: '#30282C',
+          secondaryBorderColor: '#A77D87',
+          tertiaryColor: '#FFFFFF',
+          tertiaryTextColor: '#30282C',
+          tertiaryBorderColor: '#E9E1E4',
+          lineColor: '#895C68',
+          textColor: '#30282C',
+          mainBkg: '#FFFFFF',
+          nodeBorder: '#895C68',
+          clusterBkg: '#F7F5F5',
+          clusterBorder: '#DFD4D8',
+          titleColor: '#30282C',
+          edgeLabelBackground: '#FFFFFF',
+          attributeBackgroundColorOdd: '#FFFFFF',
+          attributeBackgroundColorEven: '#F7F5F5',
+        },
+  });
+}
+
+configureMermaidTheme(false);
 
 const API_BASE = (((import.meta as any).env?.VITE_API_BASE_URL as string) || '').replace(/\/+$/, '');
 
@@ -120,10 +175,10 @@ function renderInlineText(raw: string, isDark: boolean): React.ReactNode[] {
       nodes.push(
         <code
           key={`code-${keyIndex++}`}
-          className={`px-1.5 py-0.5 mx-0.5 rounded-md text-[11px] font-mono font-medium border ${
+          className={`px-1.5 py-0.5 mx-0.5 rounded-md text-[11px] font-mono font-medium border break-all sm:break-normal ${
             isDark
-              ? 'bg-white/[0.08] text-emerald-400 border-white/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]'
-              : 'bg-black/[0.04] text-emerald-700 border-black/10'
+              ? 'bg-white/[0.07] text-[#D7B4BE] border-white/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
+              : 'bg-[#F6EEF0] text-[#895C68] border-[#E9E1E4]'
           }`}
         >
           {codeVal}
@@ -138,7 +193,7 @@ function renderInlineText(raw: string, isDark: boolean): React.ReactNode[] {
       if ((bPart.startsWith('**') && bPart.endsWith('**')) || (bPart.startsWith('__') && bPart.endsWith('__'))) {
         const boldVal = bPart.slice(2, -2).replace(/[*_]/g, '').trim();
         nodes.push(
-          <strong key={`b-${keyIndex++}`} className={`font-semibold ${isDark ? 'text-white' : 'text-slate-900'}`}>
+          <strong key={`b-${keyIndex++}`} className={`font-semibold ${isDark ? 'text-[#F5EFF1]' : 'text-[#30282C]'}`}>
             {boldVal}
           </strong>
         );
@@ -152,7 +207,7 @@ function renderInlineText(raw: string, isDark: boolean): React.ReactNode[] {
             (iPart.startsWith('_') && iPart.endsWith('_') && iPart.length > 2)) {
           const italicVal = iPart.slice(1, -1).replace(/[*_]/g, '').trim();
           nodes.push(
-            <em key={`i-${keyIndex++}`} className={`italic ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+            <em key={`i-${keyIndex++}`} className={`italic ${isDark ? 'text-[#C8BFC3]' : 'text-[#71666B]'}`}>
               {italicVal}
             </em>
           );
@@ -177,12 +232,14 @@ function renderInlineText(raw: string, isDark: boolean): React.ReactNode[] {
 let mermaidSeq = 0;
 
 /**
- * Interactive Mermaid Architecture Diagram Viewer with Liquid Glass viewport.
+ * Interactive Mermaid Architecture & Data Model Diagram Viewer with Liquid Glass viewport,
+ * pre-render grammar validation, fit-to-screen / pan controls, and Soft Burgundy theming.
  */
-function MermaidChart({ chart, title, isDark = true }: { chart?: string; title?: string; isDark?: boolean }) {
+function MermaidChart({ chart, title, isDark = false }: { chart?: string; title?: string; isDark?: boolean }) {
   const [svgContent, setSvgContent] = useState<string>('');
   const [renderError, setRenderError] = useState<string | null>(null);
   const [zoom, setZoom] = useState<number>(1);
+  const [fitToScreen, setFitToScreen] = useState<boolean>(true);
   const [copied, setCopied] = useState<boolean>(false);
   const [showRaw, setShowRaw] = useState<boolean>(false);
 
@@ -190,50 +247,56 @@ function MermaidChart({ chart, title, isDark = true }: { chart?: string; title?:
     let isCancelled = false;
     const seq = ++mermaidSeq;
 
+    const cleanupTempElement = (elId: string) => {
+      const orphan = document.getElementById(elId) || document.getElementById(`d${elId}`);
+      if (orphan && orphan.parentNode) {
+        orphan.parentNode.removeChild(orphan);
+      }
+    };
+
     const renderDiagram = async () => {
-      const code = (chart || '').trim();
-      if (!code) {
+      const raw = (chart || '').trim();
+      if (!raw) {
         if (!isCancelled) {
           setSvgContent('');
           setRenderError(null);
         }
         return;
       }
+
+      configureMermaidTheme(isDark);
       setRenderError(null);
 
-      const cleanCode = code
-        .replace(/&/g, 'and')
-        .replace(/\|"([^"]+)"\|/g, '|$1|')
-        .replace(/-\.->\|"([^"]+)"\|/g, '-.->|$1|')
-        .replace(/-->\|"([^"]+)"\|/g, '-->|$1|')
-        .replace(/\\n/g, '<br/>')
-        .trim();
-
+      const sanitized = sanitizeMermaid(raw, isDark);
       const id = 'mmd_' + seq + '_' + Math.random().toString(36).substring(2, 8);
 
       try {
-        const { svg } = await mermaid.render(id, cleanCode);
+        await mermaid.parse(sanitized);
+        const { svg } = await mermaid.render(id, sanitized);
         if (!isCancelled) {
           setSvgContent(svg);
           setRenderError(null);
         }
       } catch (err: any) {
-        console.warn('Initial Mermaid render warning, attempting fallback render:', err);
+        cleanupTempElement(id);
+        const fallbackId = 'mmd_fb_' + seq + '_' + Math.random().toString(36).substring(2, 8);
         try {
-          const fallbackCode = cleanCode
-            .replace(/classDef.*$/gm, '')
-            .replace(/:::[\w]+/g, '')
+          const strippedStyling = sanitized
+            .replace(/^\s*(?:classDef|style|linkStyle)\b.*$/gm, '')
+            .replace(/:::[a-zA-Z0-9_-]+/g, '')
             .trim();
-          const fallbackId = 'mmd_fb_' + seq + '_' + Math.random().toString(36).substring(2, 8);
-          const { svg: fbSvg } = await mermaid.render(fallbackId, fallbackCode);
+          await mermaid.parse(strippedStyling);
+          const { svg: fbSvg } = await mermaid.render(fallbackId, strippedStyling);
           if (!isCancelled) {
             setSvgContent(fbSvg);
             setRenderError(null);
           }
         } catch (e2: any) {
-          console.error('All Mermaid render attempts failed:', e2);
+          cleanupTempElement(fallbackId);
           if (!isCancelled) {
-            setRenderError(err?.message || 'Syntax error rendering diagram');
+            const rawMsg = String(err?.message || e2?.message || 'Diagram syntax could not be validated.');
+            const conciseMsg = rawMsg.split('\n').slice(0, 2).join(' — ');
+            setRenderError(conciseMsg);
             setSvgContent('');
           }
         }
@@ -245,113 +308,192 @@ function MermaidChart({ chart, title, isDark = true }: { chart?: string; title?:
     return () => {
       isCancelled = true;
     };
-  }, [chart]);
+  }, [chart, isDark]);
 
   const handleCopy = () => {
     if (!chart) return;
-    navigator.clipboard.writeText(chart);
+    navigator.clipboard.writeText(sanitizeMermaid(chart, isDark) || chart);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const handleFit = () => {
+    setFitToScreen(true);
+    setZoom(1);
+  };
+
+  const handleZoomIn = () => {
+    setFitToScreen(false);
+    setZoom(z => Math.min(2.5, +(z + 0.2).toFixed(2)));
+  };
+
+  const handleZoomOut = () => {
+    setZoom(z => Math.max(0.5, +(z - 0.2).toFixed(2)));
+  };
+
   return (
-    <div className={`rounded-3xl overflow-hidden transition-all duration-300 ${
+    <div className={`rounded-2xl sm:rounded-3xl overflow-hidden transition-all duration-300 max-w-full ${
       isDark ? 'liquid-glass' : 'liquid-glass-light'
     }`}>
-      {/* Header bar */}
-      <div className={`px-5 py-3.5 border-b flex items-center justify-between ${
-        isDark ? 'border-white/10 bg-white/[0.03]' : 'border-black/[0.06] bg-white/40'
+      {/* Liquid Glass Header Bar */}
+      <div className={`px-3.5 sm:px-5 py-3 border-b flex flex-wrap items-center justify-between gap-2 ${
+        isDark ? 'border-white/10 bg-white/[0.03]' : 'border-[#E9E1E4] bg-white/60'
       }`}>
-        <div className="flex items-center space-x-2.5">
-          <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.6)] animate-pulse" />
-          <span className={`text-xs font-medium tracking-tight ${isDark ? 'text-white/90' : 'text-slate-800'}`}>
+        <div className="flex items-center space-x-2 min-w-0">
+          <span className="w-2 h-2 rounded-full bg-[#895C68] shrink-0" />
+          <span className={`text-xs font-medium tracking-tight truncate ${isDark ? 'text-[#F5EFF1]' : 'text-[#30282C]'}`}>
             {title || 'Repository Architecture Topology'}
           </span>
         </div>
 
-        {/* Floating Glass Zoom Pill Controls */}
-        <div className={`flex items-center space-x-1 px-1.5 py-1 rounded-full border ${
-          isDark ? 'bg-white/[0.06] border-white/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.15)]' : 'bg-white/80 border-black/[0.08] shadow-sm'
+        {/* Floating Glass Zoom & Pan Pill Controls */}
+        <div className={`flex items-center space-x-0.5 sm:space-x-1 px-1.5 py-1 rounded-full border shrink-0 ${
+          isDark
+            ? 'bg-white/[0.06] border-white/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
+            : 'bg-white/85 border-[#E9E1E4] shadow-[0_2px_8px_rgba(48,40,44,0.04),inset_0_1px_0_rgba(255,255,255,0.95)]'
         }`}>
           <button
-            onClick={() => setZoom(z => Math.max(0.4, z - 0.15))}
-            className={`p-1.5 rounded-full transition-transform active:scale-90 ${
-              isDark ? 'hover:bg-white/10 text-slate-300 hover:text-white' : 'hover:bg-black/5 text-slate-600'
+            onClick={handleZoomOut}
+            className={`p-1.5 rounded-full transition-transform active:scale-90 min-w-[32px] min-h-[32px] flex items-center justify-center ${
+              isDark ? 'hover:bg-white/10 text-[#C8BFC3] hover:text-white' : 'hover:bg-[#F3ECEF] text-[#71666B] hover:text-[#30282C]'
             }`}
             title="Zoom Out"
+            aria-label="Zoom Out"
           >
             <ZoomOut className="w-3.5 h-3.5" />
           </button>
-          <span className={`text-[11px] font-mono px-2 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+          <span className={`text-[11px] font-mono px-1.5 font-medium ${isDark ? 'text-[#C8BFC3]' : 'text-[#71666B]'}`}>
             {Math.round(zoom * 100)}%
           </span>
           <button
-            onClick={() => setZoom(z => Math.min(2.5, z + 0.15))}
-            className={`p-1.5 rounded-full transition-transform active:scale-90 ${
-              isDark ? 'hover:bg-white/10 text-slate-300 hover:text-white' : 'hover:bg-black/5 text-slate-600'
+            onClick={handleZoomIn}
+            className={`p-1.5 rounded-full transition-transform active:scale-90 min-w-[32px] min-h-[32px] flex items-center justify-center ${
+              isDark ? 'hover:bg-white/10 text-[#C8BFC3] hover:text-white' : 'hover:bg-[#F3ECEF] text-[#71666B] hover:text-[#30282C]'
             }`}
-            title="Zoom In"
+            title="Zoom In & Pan"
+            aria-label="Zoom In"
           >
             <ZoomIn className="w-3.5 h-3.5" />
           </button>
-          <div className={`w-[1px] h-3.5 mx-1 ${isDark ? 'bg-white/10' : 'bg-black/10'}`} />
+          <div className={`w-[1px] h-3.5 mx-0.5 ${isDark ? 'bg-white/10' : 'bg-[#E9E1E4]'}`} />
           <button
-            onClick={() => setZoom(1)}
-            className={`px-2 py-0.5 rounded-full text-[10px] font-medium transition ${
-              isDark ? 'hover:bg-white/10 text-slate-300 hover:text-white' : 'hover:bg-black/5 text-slate-600'
+            onClick={handleFit}
+            className={`px-2 py-1 rounded-full text-[10px] font-medium transition flex items-center space-x-1 min-h-[28px] ${
+              fitToScreen && zoom === 1
+                ? isDark
+                  ? 'bg-[#895C68]/30 text-[#F5EFF1]'
+                  : 'bg-[#F0E6E9] text-[#895C68]'
+                : isDark
+                ? 'hover:bg-white/10 text-[#C8BFC3] hover:text-white'
+                : 'hover:bg-[#F3ECEF] text-[#71666B] hover:text-[#30282C]'
             }`}
-            title="Reset Zoom"
+            title="Fit Diagram to Screen"
           >
-            Reset
+            <Maximize2 className="w-3 h-3" />
+            <span>Fit</span>
+          </button>
+          <button
+            onClick={() => {
+              setFitToScreen(false);
+              setZoom(1);
+            }}
+            className={`hidden sm:inline-flex px-2 py-1 rounded-full text-[10px] font-medium transition min-h-[28px] items-center ${
+              !fitToScreen && zoom === 1
+                ? isDark
+                  ? 'bg-[#895C68]/30 text-[#F5EFF1]'
+                  : 'bg-[#F0E6E9] text-[#895C68]'
+                : isDark
+                ? 'hover:bg-white/10 text-[#C8BFC3] hover:text-white'
+                : 'hover:bg-[#F3ECEF] text-[#71666B] hover:text-[#30282C]'
+            }`}
+            title="1:1 Pan Mode"
+          >
+            1:1
           </button>
           <button
             onClick={handleCopy}
-            className={`p-1.5 rounded-full transition-transform active:scale-90 ${
-              isDark ? 'hover:bg-white/10 text-slate-300 hover:text-white' : 'hover:bg-black/5 text-slate-600'
+            className={`p-1.5 rounded-full transition-transform active:scale-90 min-w-[32px] min-h-[32px] flex items-center justify-center ${
+              isDark ? 'hover:bg-white/10 text-[#C8BFC3] hover:text-white' : 'hover:bg-[#F3ECEF] text-[#71666B] hover:text-[#30282C]'
             }`}
             title="Copy Mermaid Source"
+            aria-label="Copy Mermaid Source"
           >
-            {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+            {copied ? <Check className="w-3.5 h-3.5 text-[#895C68]" /> : <Copy className="w-3.5 h-3.5" />}
           </button>
         </div>
       </div>
 
-      <div className={`p-8 overflow-auto flex items-center justify-center min-h-[420px] transition-all ${
-        isDark ? 'bg-black/20' : 'bg-slate-50/50'
+      {/* Canvas with Subtle Dot Grid & Horizontal/Vertical Panning */}
+      <div className={`p-4 sm:p-8 overflow-auto touch-pan-x touch-pan-y touch-scroll flex items-start justify-start sm:justify-center min-h-[280px] sm:min-h-[400px] max-h-[64dvh] transition-all relative ${
+        isDark ? 'canvas-grid-dark bg-[#141113]/60' : 'canvas-grid-light bg-[#F7F5F5]/65'
       }`}>
         {svgContent ? (
           <div
-            style={{ transform: `scale(${zoom})`, transformOrigin: 'top center', transition: 'transform 0.2s cubic-bezier(0.16,1,0.3,1)' }}
-            className="w-full flex justify-center [&>svg]:max-w-full [&>svg]:h-auto"
+            style={{
+              transform: `scale(${zoom})`,
+              transformOrigin: 'top left',
+              transition: 'transform 0.22s cubic-bezier(0.2,0.8,0.2,1)'
+            }}
+            className={`${
+              fitToScreen && zoom === 1
+                ? 'w-full flex justify-center [&>svg]:max-w-full [&>svg]:h-auto'
+                : 'min-w-fit flex justify-start sm:justify-center [&>svg]:max-w-none'
+            } relative z-10`}
             dangerouslySetInnerHTML={{ __html: svgContent }}
           />
         ) : renderError ? (
-          <div className="text-center p-6 space-y-3">
-            <div className="text-xs font-mono text-rose-400">Unable to render visual topology: {renderError}</div>
+          <div className={`max-w-md mx-auto text-center p-5 sm:p-6 rounded-2xl border space-y-3 relative z-10 ${
+            isDark ? 'bg-white/[0.04] border-white/10' : 'bg-white/85 border-[#E9E1E4]'
+          }`}>
+            <div className="w-9 h-9 rounded-xl bg-[#F6EEF0] border border-[#E9E1E4] flex items-center justify-center mx-auto">
+              <AlertCircle className="w-4 h-4 text-[#895C68]" />
+            </div>
+            <div className={`text-xs font-medium ${isDark ? 'text-[#F5EFF1]' : 'text-[#30282C]'}`}>
+              Diagram syntax could not be rendered automatically
+            </div>
+            <div className={`text-[11px] font-mono leading-relaxed break-words ${isDark ? 'text-[#A89EA3]' : 'text-[#71666B]'}`}>
+              {renderError}
+            </div>
             <button
-              onClick={() => setShowRaw(true)}
-              className="text-xs text-slate-400 hover:text-white underline font-mono"
+              onClick={() => setShowRaw(!showRaw)}
+              className={`px-3 py-1.5 rounded-full text-[11px] font-medium border transition ${
+                isDark
+                  ? 'border-white/15 hover:bg-white/10 text-[#E5DCE0]'
+                  : 'border-[#E9E1E4] bg-[#FFFFFF] hover:bg-[#F3ECEF] text-[#30282C]'
+              }`}
             >
-              Inspect Mermaid Source
+              {showRaw ? 'Hide Diagram Source' : 'Inspect Mermaid Source'}
             </button>
           </div>
         ) : (
-          <div className="flex items-center space-x-2 text-xs text-slate-400 font-mono">
-            <RefreshCw className="w-4 h-4 animate-spin text-emerald-400" />
-            <span>Rendering Liquid Glass diagram...</span>
+          <div className={`flex items-center space-x-2.5 text-xs font-mono relative z-10 mx-auto my-auto ${
+            isDark ? 'text-[#A89EA3]' : 'text-[#71666B]'
+          }`}>
+            <RefreshCw className="w-4 h-4 animate-spin text-[#895C68]" />
+            <span>Rendering architecture topology...</span>
           </div>
         )}
       </div>
 
+      {/* Helpful mobile pan hint */}
+      {svgContent && (
+        <div className={`px-4 py-1.5 border-t text-[10px] font-mono flex items-center justify-between sm:hidden ${
+          isDark ? 'border-white/5 text-[#998D92] bg-white/[0.02]' : 'border-[#E9E1E4] text-[#998D92] bg-white/40'
+        }`}>
+          <span>Tap + or 1:1 to pan diagram</span>
+          <span>{fitToScreen && zoom === 1 ? 'Fit View' : `${Math.round(zoom * 100)}%`}</span>
+        </div>
+      )}
+
       {showRaw && (
-        <div className={`p-5 border-t font-mono text-xs overflow-x-auto ${
-          isDark ? 'bg-black/40 border-white/10 text-slate-300' : 'bg-slate-100 border-black/10 text-slate-700'
+        <div className={`p-4 sm:p-5 border-t font-mono text-xs overflow-x-auto ${
+          isDark ? 'bg-black/40 border-white/10 text-[#E5DCE0]' : 'bg-[#F0ECEE]/70 border-[#E9E1E4] text-[#30282C]'
         }`}>
           <div className="flex justify-between items-center mb-2">
-            <span className="font-semibold text-emerald-400">Mermaid Raw Source:</span>
+            <span className="font-semibold text-[#895C68]">Mermaid Source:</span>
             <button
               onClick={() => setShowRaw(false)}
-              className="text-[11px] text-slate-400 hover:text-white underline"
+              className={`text-[11px] underline ${isDark ? 'text-[#A89EA3] hover:text-white' : 'text-[#71666B] hover:text-[#30282C]'}`}
             >
               Close
             </button>
@@ -364,9 +506,179 @@ function MermaidChart({ chart, title, isDark = true }: { chart?: string; title?:
 }
 
 /**
- * Modern Apple-style Markdown & Code Block Viewer.
+ * Parses markdown prose lines into paragraphs, headings, lists, blockquotes, and responsive tables.
  */
-function MarkdownViewer({ content, isDark = true }: { content: string; isDark?: boolean }) {
+function renderMarkdownProse(block: string, blockIdx: number, isDark: boolean) {
+  const lines = block.split(/\r?\n/);
+  const elements: React.ReactNode[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const trimmed = lines[i].trim();
+    if (!trimmed) {
+      i++;
+      continue;
+    }
+
+    // Detect Markdown Table (header row + separator row starting with |)
+    if (
+      trimmed.startsWith('|') &&
+      i + 1 < lines.length &&
+      /^\|[\s:|-]+\|?$/.test(lines[i + 1].trim())
+    ) {
+      const parseRow = (row: string) =>
+        row
+          .replace(/^\|/, '')
+          .replace(/\|$/, '')
+          .split('|')
+          .map(cell => cell.trim());
+
+      const headers = parseRow(trimmed);
+      i += 2; // skip header & separator
+      const rows: string[][] = [];
+      while (i < lines.length && lines[i].trim().startsWith('|')) {
+        rows.push(parseRow(lines[i].trim()));
+        i++;
+      }
+
+      elements.push(
+        <div
+          key={`tbl-${blockIdx}-${i}`}
+          className={`my-3.5 max-w-full overflow-x-auto touch-scroll rounded-2xl border ${
+            isDark ? 'border-white/10 bg-white/[0.02]' : 'border-[#E9E1E4] bg-white/80'
+          }`}
+        >
+          <table className="w-full min-w-[420px] text-left border-collapse text-xs">
+            <thead>
+              <tr className={isDark ? 'bg-white/[0.04] border-b border-white/10' : 'bg-[#F0ECEE]/70 border-b border-[#E9E1E4]'}>
+                {headers.map((h, hi) => (
+                  <th
+                    key={hi}
+                    className={`px-3.5 py-2.5 font-semibold text-[11px] uppercase tracking-wider ${
+                      isDark ? 'text-[#F5EFF1]' : 'text-[#30282C]'
+                    }`}
+                  >
+                    {renderInlineText(h, isDark)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className={`divide-y ${isDark ? 'divide-white/5' : 'divide-[#E9E1E4]'}`}>
+              {rows.map((r, ri) => (
+                <tr key={ri} className={isDark ? 'hover:bg-white/[0.02]' : 'hover:bg-[#F3ECEF]/50'}>
+                  {headers.map((_, ci) => (
+                    <td
+                      key={ci}
+                      className={`px-3.5 py-2.5 align-top leading-relaxed ${
+                        isDark ? 'text-[#D4CBD0]' : 'text-[#30282C]/90'
+                      }`}
+                    >
+                      {renderInlineText(r[ci] || '', isDark)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+      continue;
+    }
+
+    // Editorial Headings
+    const headMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+    if (headMatch) {
+      const level = headMatch[1].length;
+      const titleText = headMatch[2].replace(/[#*`]/g, '').trim();
+      elements.push(
+        <div key={`h-${blockIdx}-${i}`} className="pt-2 pb-0.5">
+          <div
+            className={
+              level === 1
+                ? `font-serif text-base sm:text-lg font-medium ${isDark ? 'text-[#F5EFF1]' : 'text-[#30282C]'} border-b ${isDark ? 'border-white/10' : 'border-[#E9E1E4]'} pb-1.5`
+                : level === 2
+                ? `font-serif text-[15px] sm:text-base font-medium ${isDark ? 'text-[#F5EFF1]' : 'text-[#30282C]'}`
+                : `font-sans text-[13px] sm:text-xs font-semibold tracking-tight ${isDark ? 'text-[#EAE2E5]' : 'text-[#30282C]'}`
+            }
+          >
+            {titleText}
+          </div>
+        </div>
+      );
+      i++;
+      continue;
+    }
+
+    // Blockquote
+    if (trimmed.startsWith('>')) {
+      const quoteText = trimmed.replace(/^>\s*/, '');
+      elements.push(
+        <div
+          key={`q-${blockIdx}-${i}`}
+          className={`pl-3.5 py-1.5 border-l-2 rounded-r-xl text-[13px] sm:text-xs italic break-words ${
+            isDark ? 'border-[#A77D87] text-[#C8BFC3] bg-white/[0.02]' : 'border-[#895C68] text-[#71666B] bg-[#F6EEF0]/60'
+          }`}
+        >
+          {renderInlineText(quoteText, isDark)}
+        </div>
+      );
+      i++;
+      continue;
+    }
+
+    // Bullet List
+    const bulletMatch = trimmed.match(/^([-*•])\s+(.+)$/);
+    if (bulletMatch) {
+      elements.push(
+        <div key={`ul-${blockIdx}-${i}`} className="flex items-start space-x-2.5 pl-0.5 sm:pl-1">
+          <span className="w-1.5 h-1.5 rounded-full bg-[#A77D87] mt-2 sm:mt-1.5 shrink-0" />
+          <div className={`text-[13px] sm:text-xs leading-[1.65] flex-1 min-w-0 break-words ${isDark ? 'text-[#D4CBD0]' : 'text-[#30282C]/90'}`}>
+            {renderInlineText(bulletMatch[2], isDark)}
+          </div>
+        </div>
+      );
+      i++;
+      continue;
+    }
+
+    // Numbered List
+    const numMatch = trimmed.match(/^(\d+)\.\s+(.+)$/);
+    if (numMatch) {
+      elements.push(
+        <div key={`ol-${blockIdx}-${i}`} className="flex items-start space-x-2.5 pl-0.5 sm:pl-1">
+          <span
+            className={`w-4 h-4 rounded-full text-[10px] font-mono font-semibold flex items-center justify-center shrink-0 mt-1 sm:mt-0.5 border ${
+              isDark ? 'bg-white/10 text-[#D7B4BE] border-white/10' : 'bg-[#F6EEF0] text-[#895C68] border-[#E9E1E4]'
+            }`}
+          >
+            {numMatch[1]}
+          </span>
+          <div className={`text-[13px] sm:text-xs leading-[1.65] flex-1 min-w-0 break-words ${isDark ? 'text-[#D4CBD0]' : 'text-[#30282C]/90'}`}>
+            {renderInlineText(numMatch[2], isDark)}
+          </div>
+        </div>
+      );
+      i++;
+      continue;
+    }
+
+    // Standard Paragraph
+    elements.push(
+      <p key={`p-${blockIdx}-${i}`} className={`text-[13px] sm:text-xs leading-[1.65] break-words ${isDark ? 'text-[#D4CBD0]' : 'text-[#30282C]/90'}`}>
+        {renderInlineText(trimmed, isDark)}
+      </p>
+    );
+    i++;
+  }
+
+  return <div key={blockIdx} className="space-y-2.5 min-w-0 max-w-full">{elements}</div>;
+}
+
+/**
+ * Markdown & Code Block Viewer with Claude-inspired editorial headings, responsive tables,
+ * and Liquid Glass code blocks.
+ */
+function MarkdownViewer({ content, isDark = false }: { content: string; isDark?: boolean }) {
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
 
   if (!content) return null;
@@ -380,9 +692,8 @@ function MarkdownViewer({ content, isDark = true }: { content: string; isDark?: 
   };
 
   return (
-    <div className="space-y-3.5">
+    <div className="space-y-3.5 min-w-0 max-w-full">
       {blocks.map((block, blockIdx) => {
-        // Fenced Code Block
         if (block.startsWith('```') && block.endsWith('```')) {
           const lines = block.slice(3, -3).trim().split('\n');
           const firstLine = lines[0]?.trim() || '';
@@ -402,7 +713,7 @@ function MarkdownViewer({ content, isDark = true }: { content: string; isDark?: 
 
           if (isMermaid) {
             return (
-              <div key={blockIdx} className="my-4">
+              <div key={blockIdx} className="my-4 max-w-full">
                 <MermaidChart chart={codeString} title="Gitly AI Generated Diagram" isDark={isDark} />
               </div>
             );
@@ -411,135 +722,50 @@ function MarkdownViewer({ content, isDark = true }: { content: string; isDark?: 
           return (
             <div
               key={blockIdx}
-              className={`rounded-2xl overflow-hidden my-3.5 font-mono text-xs border ${
+              className={`rounded-2xl overflow-hidden my-3.5 font-mono text-xs border max-w-full ${
                 isDark
-                  ? 'bg-[#0D111A]/90 border-white/10 shadow-[0_12px_28px_-6px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.12)]'
-                  : 'bg-slate-900 border-slate-700 text-slate-100 shadow-md'
+                  ? 'bg-[#131012]/90 border-white/10 shadow-[0_14px_30px_-8px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.10)] text-[#EAE2E5]'
+                  : 'bg-[#FFFFFF]/90 border-[#E9E1E4] shadow-[0_8px_24px_-8px_rgba(48,40,44,0.06),inset_0_1px_0_rgba(255,255,255,0.95)] text-[#30282C]'
               }`}
             >
               <div
-                className={`px-4 py-2.5 border-b flex items-center justify-between text-[11px] ${
-                  isDark ? 'border-white/10 bg-white/[0.04] text-slate-400' : 'border-slate-800 bg-slate-800 text-slate-400'
+                className={`px-3.5 sm:px-4 py-2 border-b flex items-center justify-between text-[11px] ${
+                  isDark ? 'border-white/10 bg-white/[0.03] text-[#A89EA3]' : 'border-[#E9E1E4] bg-[#F0ECEE]/65 text-[#71666B]'
                 }`}
               >
                 <div className="flex items-center space-x-2">
-                  <Terminal className="w-3.5 h-3.5 text-emerald-400" />
-                  <span className="font-semibold uppercase tracking-wider text-slate-300">{language}</span>
+                  <Code className="w-3.5 h-3.5 text-[#998D92]" />
+                  <span className="font-semibold uppercase tracking-wider text-[10px]">{language}</span>
                 </div>
                 <button
                   onClick={() => handleCopy(codeString, blockIdx)}
-                  className={`px-2.5 py-1 rounded-full text-[11px] flex items-center space-x-1.5 border transition ${
+                  className={`px-2.5 py-1 rounded-full text-[11px] flex items-center space-x-1.5 border transition active:scale-95 min-h-[28px] ${
                     isDark
-                      ? 'border-white/10 hover:bg-white/10 text-slate-300'
-                      : 'border-slate-700 hover:bg-slate-700 text-slate-200'
+                      ? 'border-white/10 hover:bg-white/10 text-[#C8BFC3]'
+                      : 'border-[#E9E1E4] bg-white/80 hover:bg-[#F3ECEF] text-[#71666B] hover:text-[#30282C]'
                   }`}
                 >
                   {copiedIndex === blockIdx ? (
                     <>
-                      <Check className="w-3 h-3 text-emerald-400" />
-                      <span className="text-emerald-400 font-medium">Copied!</span>
+                      <Check className="w-3 h-3 text-[#895C68]" />
+                      <span className="text-[#895C68] font-medium">Copied</span>
                     </>
                   ) : (
                     <>
                       <Copy className="w-3 h-3" />
-                      <span>Copy code</span>
+                      <span>Copy</span>
                     </>
                   )}
                 </button>
               </div>
-              <pre className="p-4 overflow-x-auto leading-relaxed text-slate-200 selection:bg-emerald-500/30">
+              <pre className="p-3.5 sm:p-4 overflow-x-auto touch-scroll text-[11.5px] sm:text-xs leading-relaxed selection:bg-[#895C68]/20">
                 {codeString}
               </pre>
             </div>
           );
         }
 
-        // Prose lines
-        const lines = block.split(/\r?\n/);
-        return (
-          <div key={blockIdx} className="space-y-2.5">
-            {lines.map((rawLine, lIdx) => {
-              const trimmed = rawLine.trim();
-              if (!trimmed) return null;
-
-              // Headings
-              const headMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
-              if (headMatch) {
-                const level = headMatch[1].length;
-                const titleText = headMatch[2].replace(/[#*`]/g, '').trim();
-                return (
-                  <div key={lIdx} className="pt-2 pb-0.5">
-                    <div
-                      className={`font-semibold tracking-tight ${
-                        level === 1
-                          ? `text-base ${isDark ? 'text-white' : 'text-slate-900'} border-b ${isDark ? 'border-white/10' : 'border-slate-200'} pb-1`
-                          : level === 2
-                          ? `text-sm ${isDark ? 'text-white' : 'text-slate-900'}`
-                          : `text-xs ${isDark ? 'text-slate-200' : 'text-slate-800'}`
-                      }`}
-                    >
-                      {titleText}
-                    </div>
-                  </div>
-                );
-              }
-
-              // Blockquote
-              if (trimmed.startsWith('>')) {
-                const quoteText = trimmed.replace(/^>\s*/, '');
-                return (
-                  <div
-                    key={lIdx}
-                    className={`pl-3.5 py-1.5 border-l-2 rounded-r-xl text-xs italic ${
-                      isDark ? 'border-emerald-400 text-slate-300 bg-white/[0.02]' : 'border-emerald-500 text-slate-700 bg-emerald-50/50'
-                    }`}
-                  >
-                    {renderInlineText(quoteText, isDark)}
-                  </div>
-                );
-              }
-
-              // Bullet List
-              const bulletMatch = trimmed.match(/^([-*•])\s+(.+)$/);
-              if (bulletMatch) {
-                return (
-                  <div key={lIdx} className="flex items-start space-x-2.5 pl-1">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.5)] mt-1.5 shrink-0" />
-                    <div className={`text-xs leading-relaxed flex-1 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                      {renderInlineText(bulletMatch[2], isDark)}
-                    </div>
-                  </div>
-                );
-              }
-
-              // Numbered List
-              const numMatch = trimmed.match(/^(\d+)\.\s+(.+)$/);
-              if (numMatch) {
-                return (
-                  <div key={lIdx} className="flex items-start space-x-2 pl-1">
-                    <span
-                      className={`w-4 h-4 rounded-full text-[10px] font-mono font-bold flex items-center justify-center shrink-0 mt-0.5 ${
-                        isDark ? 'bg-white/10 text-emerald-400 border border-white/10' : 'bg-slate-200 text-slate-700'
-                      }`}
-                    >
-                      {numMatch[1]}
-                    </span>
-                    <div className={`text-xs leading-relaxed flex-1 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                      {renderInlineText(numMatch[2], isDark)}
-                    </div>
-                  </div>
-                );
-              }
-
-              // Standard Paragraph
-              return (
-                <p key={lIdx} className={`text-xs leading-relaxed ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                  {renderInlineText(trimmed, isDark)}
-                </p>
-              );
-            })}
-          </div>
-        );
+        return renderMarkdownProse(block, blockIdx, isDark);
       })}
     </div>
   );
@@ -556,7 +782,7 @@ function formatBytes(bytes?: number): string {
 }
 
 /**
- * File tree item for the repository explorer
+ * Apple Finder-style file tree item with Soft Burgundy selection state and comfortable tap targets.
  */
 function FileTreeItem({
   node,
@@ -580,30 +806,40 @@ function FileTreeItem({
           if (isDir) setOpen(!open);
           onSelect(node);
         }}
-        className={`flex items-center space-x-2 px-3 py-1.5 rounded-xl text-xs font-mono cursor-pointer transition select-none ${
+        className={`flex items-center space-x-2 px-3 py-2 sm:py-1.5 rounded-xl text-xs font-mono cursor-pointer transition select-none min-h-[38px] sm:min-h-[32px] ${
           isSelected
             ? isDark
-              ? 'bg-white/15 text-emerald-300 font-medium shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]'
-              : 'bg-emerald-50 text-emerald-700 font-medium'
+              ? 'bg-[#895C68]/25 text-[#F5EFF1] font-medium border border-[#A77D87]/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]'
+              : 'bg-[#F0E6E9] text-[#895C68] font-medium shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]'
             : isDark
-            ? 'hover:bg-white/[0.06] text-slate-300'
-            : 'hover:bg-slate-100 text-slate-700'
+            ? 'hover:bg-white/[0.06] text-[#C8BFC3]'
+            : 'hover:bg-[#F3ECEF] text-[#30282C]'
         }`}
       >
         {isDir ? (
           <div className="flex items-center space-x-1 shrink-0">
-            {open ? <ChevronDown className="w-3.5 h-3.5 text-slate-400" /> : <ChevronRight className="w-3.5 h-3.5 text-slate-400" />}
-            <Folder className="w-3.5 h-3.5 text-amber-400/90" />
+            {open ? (
+              <ChevronDown className="w-3.5 h-3.5 text-[#998D92]" />
+            ) : (
+              <ChevronRight className="w-3.5 h-3.5 text-[#998D92]" />
+            )}
+            <Folder className={`w-3.5 h-3.5 ${isSelected ? 'text-[#895C68]' : 'text-[#A77D87]'}`} />
           </div>
         ) : (
-          <FileCode className="w-3.5 h-3.5 text-emerald-400/80 ml-4 shrink-0" />
+          <FileCode className={`w-3.5 h-3.5 ml-4 shrink-0 ${
+            isSelected ? (isDark ? 'text-[#D7B4BE]' : 'text-[#895C68]') : 'text-[#998D92]'
+          }`} />
         )}
-        <span className="truncate">{node.name}</span>
-        {node.sizeBytes > 0 && <span className="text-[10px] text-slate-500 ml-auto shrink-0">{formatBytes(node.sizeBytes)}</span>}
+        <span className="truncate min-w-0">{node.name}</span>
+        {node.sizeBytes > 0 && (
+          <span className="text-[10px] ml-auto shrink-0 text-[#998D92]">
+            {formatBytes(node.sizeBytes)}
+          </span>
+        )}
       </div>
 
       {isDir && open && node.children && (
-        <div className={`pl-4 ml-2.5 border-l space-y-0.5 mt-0.5 ${isDark ? 'border-white/10' : 'border-slate-200'}`}>
+        <div className={`pl-3.5 sm:pl-4 ml-2.5 border-l space-y-0.5 mt-0.5 ${isDark ? 'border-white/10' : 'border-[#E9E1E4]'}`}>
           {node.children.map((child: any, idx: number) => (
             <FileTreeItem
               key={idx}
@@ -620,7 +856,8 @@ function FileTreeItem({
 }
 
 export function App() {
-  const [isDark, setIsDark] = useState(true);
+  // Primary Light Mode experience by default
+  const [isDark, setIsDark] = useState(false);
   const [repoUrl, setRepoUrl] = useState('');
   const [branch, setBranch] = useState('');
   const [loading, setLoading] = useState(false);
@@ -631,13 +868,20 @@ export function App() {
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [geminiActive, setGeminiActive] = useState(false);
 
-  // Default to 'chat' (Gitly AI) when a repository is analyzed
   const [activeTab, setActiveTab] = useState<
     'chat' | 'architecture' | 'database' | 'explorer' | 'overview'
   >('chat');
 
-  // Left sidebar toggle for ChatGPT view
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  // Open sidebar by default on desktop (>= 1024px), closed drawer on mobile/tablet
+  const [sidebarOpen, setSidebarOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+  );
+
+  // Mobile Explorer view switch ('tree' vs 'code')
+  const [mobileExplorerPane, setMobileExplorerPane] = useState<'tree' | 'code'>('tree');
+
+  // Mobile keyboard focus state so bottom nav tucks out of the way cleanly
+  const [inputFocused, setInputFocused] = useState(false);
 
   const [selectedFileNode, setSelectedFileNode] = useState<any | null>(null);
   const [selectedFileContent, setSelectedFileContent] = useState<string | null>(null);
@@ -645,7 +889,6 @@ export function App() {
   const [fileError, setFileError] = useState<string | null>(null);
   const [copiedFile, setCopiedFile] = useState(false);
 
-  // ChatGPT State
   const [chatMessages, setChatMessages] = useState<
     Array<{ role: 'user' | 'assistant'; text: string; thoughts?: string[]; files?: string[]; engine?: string; createdAt?: string }>
   >([]);
@@ -653,8 +896,8 @@ export function App() {
   const [chatLoading, setChatLoading] = useState(false);
   const [cacheClearing, setCacheClearing] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
+  const chatTextareaRef = useRef<HTMLTextAreaElement>(null);
 
-  // Check backend health & Gemini status on load
   useEffect(() => {
     fetch(`${API_BASE}/api/v1/repositories/health`)
       .then(r => r.json())
@@ -667,6 +910,26 @@ export function App() {
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [chatMessages, chatLoading]);
+
+  // Auto-resize multiline chat input
+  useEffect(() => {
+    const el = chatTextareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
+  }, [chatQuestion]);
+
+  // Close drawer / modal on Escape key
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (window.innerWidth < 1024 && sidebarOpen) setSidebarOpen(false);
+        if (showKeyInput) setShowKeyInput(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [sidebarOpen, showKeyInput]);
 
   const handleSaveApiKey = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -693,6 +956,11 @@ export function App() {
       setSelectedFileContent(null);
       setFileError(null);
       return;
+    }
+
+    // On mobile, switch straight to the code pane when a file is tapped
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      setMobileExplorerPane('code');
     }
 
     if (!analysis) return;
@@ -780,6 +1048,7 @@ export function App() {
         }
       }
       setActiveTab('chat');
+      setMobileExplorerPane('tree');
 
       let loadedHistory = false;
       try {
@@ -814,7 +1083,7 @@ export function App() {
               `Identified primary language: ${Object.keys(data.languageDistribution || {})[0] || 'Unknown'}`,
               `Mapped architecture into interactive visual topology`
             ],
-            text: `👋 Welcome! I am **Gitly AI**, your codebase intelligence copilot for **${data.repositoryName}**.\n\n`
+            text: `Welcome! I am **Gitly AI**, your codebase intelligence copilot for **${data.repositoryName}**.\n\n`
               + `- **Language Stack:** ${Object.keys(data.languageDistribution || {}).join(', ') || 'Multi-language'}\n`
               + `- **Frameworks:** ${(data.detectedFrameworks || []).join(', ') || 'Standard'}\n`
               + `- **Persistence:** ${data.databaseInfo?.databaseTechnology || 'Application State'}\n\n`
@@ -911,8 +1180,9 @@ export function App() {
     }
   };
 
-  const handleSendChat = (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSendChat = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (chatLoading || !chatQuestion.trim()) return;
     askQuestion(chatQuestion);
   };
 
@@ -921,9 +1191,12 @@ export function App() {
     setChatMessages([
       {
         role: 'assistant',
-        text: `👋 New conversation started for **${analysis.repositoryName}**. Ask me any question about the codebase, request diagrams, or select a topic to begin.`
+        text: `New conversation started for **${analysis.repositoryName}**. Ask me any question about the codebase, request diagrams, or select a topic to begin.`
       }
     ]);
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      setSidebarOpen(false);
+    }
   };
 
   const handleSwitchRepo = () => {
@@ -932,6 +1205,9 @@ export function App() {
     setBranch('');
     setChatMessages([]);
     setError(null);
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      setSidebarOpen(false);
+    }
   };
 
   const defaultQuestions = [
@@ -980,81 +1256,103 @@ export function App() {
   ];
 
   const navTabs = [
-    { id: 'chat', label: 'Gitly Copilot', icon: Sparkles, count: null },
-    { id: 'architecture', label: 'Architecture', icon: Share2, count: null },
-    { id: 'database', label: 'Data Models', icon: Database, count: analysis?.databaseInfo?.detectedModels?.length || null },
-    { id: 'explorer', label: 'Files', icon: FolderTree, count: analysis?.totalFiles || null },
-    { id: 'overview', label: 'Overview', icon: Layers, count: null }
+    { id: 'chat', label: 'Copilot', shortLabel: 'Copilot', icon: Sparkles, count: null },
+    { id: 'architecture', label: 'Architecture', shortLabel: 'Arch', icon: Share2, count: null },
+    { id: 'database', label: 'Data Models', shortLabel: 'Models', icon: Database, count: analysis?.databaseInfo?.detectedModels?.length || null },
+    { id: 'explorer', label: 'Files', shortLabel: 'Files', icon: FolderTree, count: analysis?.totalFiles || null },
+    { id: 'overview', label: 'Overview', shortLabel: 'Overview', icon: Layers, count: null }
   ] as const;
 
   return (
-    <div className={`min-h-screen flex flex-col font-sans transition-colors duration-300 relative selection:bg-emerald-500/25 ${
-      isDark ? 'bg-[#05070A] text-[#f2f4f8]' : 'bg-[#F4F6FB] text-[#0A0D14]'
+    <div className={`min-h-[100dvh] flex flex-col font-sans transition-colors duration-300 relative selection:bg-[#895C68]/20 ${
+      isDark ? 'bg-[#141113] text-[#F5EFF1]' : 'bg-[#F7F5F5] text-[#30282C]'
     }`}>
-      {/* Liquid Ambient Lighting Orbs */}
-      <div className="ambient-glow w-[520px] h-[520px] bg-emerald-500/[0.08] top-[-100px] left-[15%]" />
-      <div className="ambient-glow w-[600px] h-[600px] bg-teal-500/[0.05] top-[30%] right-[10%]" />
-      <div className="ambient-glow w-[480px] h-[480px] bg-indigo-500/[0.04] bottom-[-80px] left-[30%]" />
+      {/* Subtle Ambient Light Diffusion */}
+      <div
+        className="absolute top-0 inset-x-0 h-[400px] pointer-events-none z-0"
+        style={{
+          background: isDark
+            ? 'radial-gradient(ellipse 68% 55% at 50% -18%, rgba(137, 92, 104, 0.14), rgba(20, 17, 19, 0))'
+            : 'radial-gradient(ellipse 68% 55% at 50% -18%, rgba(137, 92, 104, 0.065), rgba(247, 245, 245, 0))'
+        }}
+      />
+
+      {/* Top Scroll Blur Shield for Floating Glass Header */}
+      <div className={`fixed top-0 inset-x-0 h-16 sm:h-20 pointer-events-none z-30 backdrop-blur-[10px] ${
+        isDark
+          ? 'bg-gradient-to-b from-[#141113]/85 via-[#141113]/45 to-transparent'
+          : 'bg-gradient-to-b from-[#F7F5F5]/88 via-[#F7F5F5]/45 to-transparent'
+      }`} />
 
       {/* ========================================================================= */}
-      {/* FLOATING LIQUID GLASS NAVIGATION BAR                                      */}
+      {/* FLOATING LIQUID GLASS NAVIGATION BAR (ADAPTIVE DESKTOP / TABLET / MOBILE) */}
       {/* ========================================================================= */}
-      <header className="sticky top-3 mx-3 sm:mx-6 z-40 transition-all duration-300">
-        <div className={`px-4 py-2.5 rounded-2xl flex items-center justify-between gap-3 ${
-          isDark ? 'liquid-glass' : 'liquid-glass-light'
+      <header className="sticky top-2.5 sm:top-3.5 mx-2.5 sm:mx-4 lg:mx-6 z-40 transition-all duration-300 safe-pt">
+        <div className={`px-3 sm:px-4 py-2 sm:py-2.5 rounded-[20px] sm:rounded-[22px] flex items-center justify-between gap-2 sm:gap-3 ${
+          isDark ? 'liquid-glass-pill' : 'liquid-glass-light-pill'
         }`}>
-          {/* Left: Brand & Sidebar Toggle */}
-          <div className="flex items-center space-x-3 shrink-0">
+          {/* Left: Menu/Sidebar Toggle + Brand + Desktop Repo Pill */}
+          <div className="flex items-center space-x-2 sm:space-x-3 shrink-0 min-w-0">
             {analysis && (
               <button
                 onClick={() => setSidebarOpen(!sidebarOpen)}
-                className={`p-2 rounded-xl transition-all duration-200 active:scale-90 ${
+                className={`w-10 h-10 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center transition-all duration-200 active:scale-90 shrink-0 ${
                   isDark
-                    ? 'hover:bg-white/10 text-slate-300 hover:text-white'
-                    : 'hover:bg-black/5 text-slate-700'
+                    ? 'hover:bg-white/10 text-[#C8BFC3] hover:text-white'
+                    : 'hover:bg-[#F3ECEF] text-[#71666B] hover:text-[#30282C]'
                 }`}
-                title={sidebarOpen ? 'Collapse Sidebar' : 'Expand Sidebar'}
+                title={sidebarOpen ? 'Collapse Sidebar' : 'Open Menu & Sidebar'}
+                aria-label="Toggle Navigation Drawer"
               >
-                {sidebarOpen ? <PanelLeftClose className="w-4 h-4" /> : <PanelLeft className="w-4 h-4" />}
+                <Menu className="w-4 h-4 lg:hidden" />
+                <span className="hidden lg:inline-flex">
+                  {sidebarOpen ? <PanelLeftClose className="w-4 h-4" /> : <PanelLeft className="w-4 h-4" />}
+                </span>
               </button>
             )}
 
             <div
-              className="flex items-center space-x-2.5 cursor-pointer group"
+              className="flex items-center space-x-2 sm:space-x-2.5 cursor-pointer group shrink-0"
               onClick={() => analysis && setActiveTab('chat')}
             >
-              <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-emerald-400 to-teal-500 flex items-center justify-center text-black font-bold shadow-[0_4px_16px_rgba(52,211,153,0.35),inset_0_1px_0_rgba(255,255,255,0.4)] group-hover:scale-105 transition-transform duration-300">
-                <Bot className="w-4 h-4 text-[#05070A]" />
+              {/* Apple Squircle Brand Emblem */}
+              <div className="relative w-8 h-8 rounded-[11px] bg-gradient-to-b from-[#946672] to-[#895C68] flex items-center justify-center text-white shadow-[0_4px_14px_rgba(137,92,104,0.28)] overflow-hidden group-hover:scale-105 transition-transform duration-300">
+                <div className="absolute inset-0 bg-gradient-to-b from-white/30 via-transparent to-transparent pointer-events-none" />
+                <Bot className="w-4 h-4 text-white relative z-10" />
               </div>
               <div className="flex items-center space-x-1.5">
-                <span className={`font-semibold text-sm tracking-tight ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                <span className={`font-semibold text-sm tracking-tight ${isDark ? 'text-[#F5EFF1]' : 'text-[#30282C]'}`}>
                   Gitly
                 </span>
                 <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded-full font-semibold border ${
                   isDark
-                    ? 'bg-emerald-400/15 text-emerald-300 border-emerald-400/25 shadow-[0_0_10px_rgba(52,211,153,0.2)]'
-                    : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    ? 'bg-[#895C68]/25 text-[#DFBAC4] border-[#A77D87]/30'
+                    : 'bg-[#F6EEF0] text-[#895C68] border-[#E9E1E4]'
                 }`}>
                   AI
                 </span>
               </div>
             </div>
 
-            {/* Active Repository Pill */}
+            {/* Active Repository Capsule (Desktop xl+ inline; accessible in drawer on mobile/tablet) */}
             {analysis && (
-              <div className="hidden md:flex items-center space-x-2 pl-3 border-l border-white/10">
-                <div className={`flex items-center space-x-1.5 px-2.5 py-1 rounded-full text-xs font-mono border ${
-                  isDark ? 'bg-white/[0.04] border-white/10 text-slate-200' : 'bg-black/[0.04] border-black/10 text-slate-800'
+              <div className={`hidden xl:flex items-center space-x-2 pl-3 border-l ${isDark ? 'border-white/10' : 'border-[#E9E1E4]'}`}>
+                <div className={`flex items-center space-x-1.5 px-3 py-1 rounded-full text-xs font-mono border ${
+                  isDark
+                    ? 'bg-white/[0.04] border-white/10 text-[#E5DCE0]'
+                    : 'bg-[#FFFFFF]/80 border-[#E9E1E4] text-[#30282C] shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]'
                 }`}>
-                  <GitBranch className="w-3 h-3 text-emerald-400" />
-                  <span className="truncate max-w-[140px] font-medium">{analysis.repositoryName}</span>
-                  <span className="text-[10px] text-slate-400">• {analysis.branch || 'main'}</span>
+                  <GitBranch className={`w-3 h-3 ${isDark ? 'text-[#C49AA6]' : 'text-[#71666B]'}`} />
+                  <span className="truncate max-w-[130px] font-medium">{analysis.repositoryName}</span>
+                  <span className="text-[10px] text-[#998D92]">• {analysis.branch || 'main'}</span>
                 </div>
 
                 <button
                   onClick={handleSwitchRepo}
-                  className={`text-[11px] font-medium px-2 py-1 rounded-lg transition ${
-                    isDark ? 'text-slate-400 hover:text-white hover:bg-white/5' : 'text-slate-500 hover:text-slate-900 hover:bg-black/5'
+                  className={`text-[11px] font-medium px-2.5 py-1 rounded-lg transition ${
+                    isDark
+                      ? 'text-[#A89EA3] hover:text-white hover:bg-white/5'
+                      : 'text-[#71666B] hover:text-[#30282C] hover:bg-[#F3ECEF]'
                   }`}
                 >
                   Switch
@@ -1063,24 +1361,26 @@ export function App() {
                 <button
                   onClick={handleClearCache}
                   disabled={cacheClearing}
-                  className={`text-[11px] transition flex items-center space-x-1 px-2 py-1 rounded-lg border ${
+                  className={`text-[11px] transition flex items-center space-x-1 px-2.5 py-1 rounded-full border ${
                     isDark
-                      ? 'border-white/10 hover:border-rose-500/30 text-slate-400 hover:text-rose-300 hover:bg-rose-500/10'
-                      : 'border-black/10 hover:border-rose-400 text-slate-600 hover:text-rose-600 hover:bg-rose-50'
+                      ? 'border-white/10 text-[#A89EA3] hover:text-white hover:bg-white/10'
+                      : 'border-[#E9E1E4] bg-white/70 text-[#71666B] hover:text-[#30282C] hover:bg-[#F3ECEF]'
                   }`}
                   title="Purge local cache & re-analyze repository"
                 >
-                  <RefreshCw className={`w-3 h-3 ${cacheClearing ? 'animate-spin text-rose-400' : ''}`} />
-                  <span className="hidden lg:inline">Clear Cache</span>
+                  <RefreshCw className={`w-3 h-3 ${cacheClearing ? 'animate-spin text-[#895C68]' : ''}`} />
+                  <span>Clear</span>
                 </button>
               </div>
             )}
           </div>
 
-          {/* Center: Floating Pill Navigation Tabs (When Analyzed) */}
+          {/* Center: Tablet & Desktop Segmented Pill Navigation Tabs */}
           {analysis && (
-            <nav className={`flex items-center p-1 rounded-full border overflow-x-auto ${
-              isDark ? 'bg-black/25 border-white/10' : 'bg-black/5 border-black/10'
+            <nav className={`hidden md:flex items-center p-1 rounded-full border overflow-x-auto ${
+              isDark
+                ? 'bg-black/35 border-white/10 shadow-[inset_0_1px_1px_rgba(0,0,0,0.35)]'
+                : 'bg-[#F0ECEE]/85 border-[#E9E1E4] shadow-[inset_0_1px_2px_rgba(48,40,44,0.04)]'
             }`}>
               {navTabs.map(tab => {
                 const Icon = tab.icon;
@@ -1089,23 +1389,25 @@ export function App() {
                   <button
                     key={tab.id}
                     onClick={() => setActiveTab(tab.id as any)}
-                    className={`flex items-center space-x-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium transition-all duration-200 select-none ${
+                    className={`flex items-center space-x-1.5 px-3 lg:px-3.5 py-1.5 rounded-full text-xs font-medium transition-all duration-200 select-none active:scale-95 shrink-0 ${
                       isActive
                         ? isDark
-                          ? 'bg-white/15 text-white font-semibold shadow-[0_2px_12px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.25)]'
-                          : 'bg-white text-slate-900 font-semibold shadow-sm'
+                          ? 'liquid-glass-active-tab font-medium'
+                          : 'liquid-glass-light-active-tab font-medium'
                         : isDark
-                        ? 'text-slate-400 hover:text-slate-200 hover:bg-white/[0.06]'
-                        : 'text-slate-600 hover:text-slate-900 hover:bg-black/5'
+                        ? 'text-[#A89EA3] hover:text-[#F5EFF1] hover:bg-white/[0.06]'
+                        : 'text-[#71666B] hover:text-[#30282C] hover:bg-[#F3ECEF]'
                     }`}
                   >
-                    <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-emerald-400' : ''}`} />
+                    <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-white' : isDark ? 'text-[#998D92]' : 'text-[#71666B]'}`} />
                     <span>{tab.label}</span>
                     {tab.count !== null && (
                       <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full ${
                         isActive
-                          ? isDark ? 'bg-emerald-400/20 text-emerald-300' : 'bg-emerald-100 text-emerald-700'
-                          : isDark ? 'bg-white/5 text-slate-400' : 'bg-black/5 text-slate-500'
+                          ? 'bg-white/20 text-white'
+                          : isDark
+                          ? 'bg-white/5 text-[#A89EA3]'
+                          : 'bg-[#FFFFFF] text-[#71666B] border border-[#E9E1E4]'
                       }`}>
                         {tab.count}
                       </span>
@@ -1116,79 +1418,96 @@ export function App() {
             </nav>
           )}
 
-          {/* Right: API Key & Theme Controls */}
-          <div className="flex items-center space-x-2 shrink-0">
+          {/* Right: Compact Repo Pill (Mobile tap opens drawer) + Gemini Key + Theme */}
+          <div className="flex items-center space-x-1.5 sm:space-x-2 shrink-0">
+            {analysis && (
+              <button
+                onClick={() => setSidebarOpen(true)}
+                className={`hidden sm:inline-flex xl:hidden items-center space-x-1 px-2.5 py-1.5 rounded-full text-[11px] font-mono border max-w-[130px] ${
+                  isDark
+                    ? 'bg-white/[0.04] border-white/10 text-[#E5DCE0]'
+                    : 'bg-white/80 border-[#E9E1E4] text-[#30282C]'
+                }`}
+                title="Repository & Options"
+              >
+                <GitBranch className="w-3 h-3 text-[#895C68] shrink-0" />
+                <span className="truncate">{analysis.repositoryName.split('/').pop()}</span>
+              </button>
+            )}
+
             <button
               onClick={() => setShowKeyInput(!showKeyInput)}
-              className={`px-3 py-1.5 rounded-full text-xs font-mono border transition-all duration-200 flex items-center space-x-1.5 ${
+              className={`px-2.5 sm:px-3 py-1.5 min-h-[38px] rounded-full text-xs font-mono border transition-all duration-200 flex items-center space-x-1.5 active:scale-95 ${
                 geminiActive
                   ? isDark
-                    ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300 shadow-[0_0_12px_rgba(52,211,153,0.15)]'
-                    : 'border-emerald-500/40 bg-emerald-50 text-emerald-700'
+                    ? 'border-[#A77D87]/40 bg-[#895C68]/20 text-[#DFBAC4]'
+                    : 'border-[#895C68]/30 bg-[#F6EEF0]/90 text-[#895C68] shadow-[inset_0_1px_0_rgba(255,255,255,0.85)]'
                   : isDark
-                  ? 'border-white/10 hover:bg-white/10 text-slate-300'
-                  : 'border-black/10 hover:bg-black/5 text-slate-700'
+                  ? 'border-white/10 hover:bg-white/10 text-[#C8BFC3]'
+                  : 'border-[#E9E1E4] bg-white/75 hover:bg-[#F3ECEF] text-[#71666B] hover:text-[#30282C]'
               }`}
               title="Configure Gemini API Key"
+              aria-label="Configure Gemini API Key"
             >
               <KeyRound className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{geminiActive ? 'Gemini Live' : 'Set Gemini Key'}</span>
+              <span className="hidden sm:inline">{geminiActive ? 'Gemini Live' : 'Set API Key'}</span>
               <span className={`w-1.5 h-1.5 rounded-full ${
-                geminiActive ? 'bg-emerald-400 shadow-[0_0_6px_#34d399] animate-pulse' : 'bg-amber-400'
+                geminiActive ? 'bg-[#895C68]' : 'bg-[#998D92]'
               }`} />
             </button>
 
             <button
               onClick={() => setIsDark(!isDark)}
-              className={`p-2 rounded-full border transition-all duration-200 active:scale-90 ${
+              className={`w-10 h-10 sm:w-9 sm:h-9 rounded-full border transition-all duration-200 active:scale-90 flex items-center justify-center ${
                 isDark
-                  ? 'border-white/10 bg-white/5 hover:bg-white/10 text-slate-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.15)]'
-                  : 'border-black/10 bg-white hover:bg-slate-100 text-slate-700 shadow-sm'
+                  ? 'border-white/10 bg-white/5 hover:bg-white/10 text-[#C8BFC3] shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
+                  : 'border-[#E9E1E4] bg-white/85 hover:bg-[#F3ECEF] text-[#71666B] hover:text-[#30282C] shadow-[0_2px_6px_rgba(48,40,44,0.04),inset_0_1px_0_rgba(255,255,255,0.95)]'
               }`}
               title={isDark ? 'Switch to Light mode' : 'Switch to Dark mode'}
+              aria-label="Toggle Light/Dark Mode"
             >
-              {isDark ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-slate-700" />}
+              {isDark ? <Sun className="w-4 h-4 text-[#DFBAC4]" /> : <Moon className="w-4 h-4 text-[#71666B]" />}
             </button>
           </div>
         </div>
       </header>
 
-      {/* Floating API Key Modal */}
+      {/* Floating Liquid Glass API Key Popover */}
       {showKeyInput && (
-        <div className="mx-3 sm:mx-6 mt-2 z-30 transition-all duration-300">
+        <div className="mx-2.5 sm:mx-4 lg:mx-6 mt-2.5 z-30 transition-all duration-300">
           <form
             onSubmit={handleSaveApiKey}
-            className={`px-5 py-3 rounded-2xl flex flex-wrap items-center justify-between gap-3 text-xs ${
+            className={`px-4 sm:px-5 py-3 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs ${
               isDark ? 'liquid-glass' : 'liquid-glass-light'
             }`}
           >
-            <div className={`flex items-center space-x-2.5 ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>
-              <KeyRound className="w-4 h-4 text-emerald-400" />
-              <span><strong>Gemini Live Reasoning:</strong> Enter your API key for cloud reasoning:</span>
+            <div className={`flex items-center space-x-2.5 ${isDark ? 'text-[#EAE2E5]' : 'text-[#30282C]'}`}>
+              <KeyRound className="w-4 h-4 text-[#895C68] shrink-0" />
+              <span><strong>Gemini Live Cloud:</strong> Enter key for real-time AI reasoning:</span>
             </div>
-            <div className="flex items-center space-x-2">
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
               <input
                 type="password"
                 value={apiKeyInput}
                 onChange={e => setApiKeyInput(e.target.value)}
                 placeholder="AIzaSy..."
-                className={`rounded-xl px-3.5 py-1.5 text-xs font-mono border focus:outline-none focus:ring-2 focus:ring-emerald-400/40 w-64 ${
+                className={`rounded-xl px-3.5 py-2 sm:py-1.5 text-xs font-mono border focus:outline-none focus:ring-2 focus:ring-[#895C68]/25 flex-1 sm:w-64 min-w-0 ${
                   isDark
-                    ? 'bg-black/40 border-white/15 text-white placeholder-slate-500'
-                    : 'bg-white border-black/15 text-slate-900 placeholder-slate-400'
+                    ? 'bg-black/40 border-white/15 text-white placeholder-[#998D92]'
+                    : 'bg-[#FFFFFF] border-[#E9E1E4] text-[#30282C] placeholder-[#998D92]'
                 }`}
               />
               <button
                 type="submit"
-                className="bg-gradient-to-r from-emerald-500 to-teal-500 hover:opacity-95 text-black font-semibold text-xs px-4 py-1.5 rounded-xl shadow-[0_4px_12px_rgba(52,211,153,0.3)] transition-all active:scale-95"
+                className="burgundy-glass-btn font-medium text-xs px-4 py-2 sm:py-1.5 rounded-xl min-h-[36px]"
               >
-                Save
+                Save Key
               </button>
               <button
                 type="button"
                 onClick={() => setShowKeyInput(false)}
-                className={`text-xs px-2.5 py-1.5 rounded-lg transition ${
-                  isDark ? 'text-slate-400 hover:text-white' : 'text-slate-500 hover:text-slate-900'
+                className={`text-xs px-2.5 py-2 sm:py-1.5 rounded-lg transition min-h-[36px] ${
+                  isDark ? 'text-[#A89EA3] hover:text-white' : 'text-[#71666B] hover:text-[#30282C]'
                 }`}
               >
                 Cancel
@@ -1199,85 +1518,287 @@ export function App() {
       )}
 
       {/* ========================================================================= */}
-      {/* 1. LIQUID GLASS LANDING PAGE                                              */}
+      {/* MOBILE & TABLET SLIDE-OUT GLASS DRAWER (< lg)                             */}
+      {/* ========================================================================= */}
+      {analysis && sidebarOpen && (
+        <div
+          className="fixed inset-0 z-50 lg:hidden flex"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Repository Navigation Drawer"
+        >
+          {/* Blurred Backdrop */}
+          <div
+            className="fixed inset-0 bg-black/30 backdrop-blur-sm animate-backdrop-in"
+            onClick={() => setSidebarOpen(false)}
+          />
+
+          {/* Glass Drawer Panel */}
+          <aside className={`relative w-[84vw] max-w-[320px] h-full flex flex-col z-10 animate-drawer-in border-r ${
+            isDark
+              ? 'bg-[#191517]/95 border-white/10 backdrop-blur-2xl'
+              : 'bg-[#F7F5F5]/95 border-[#E9E1E4] backdrop-blur-2xl shadow-2xl'
+          }`}>
+            {/* Drawer Header */}
+            <div className={`px-4 py-3.5 border-b flex items-center justify-between ${
+              isDark ? 'border-white/10' : 'border-[#E9E1E4]'
+            }`}>
+              <div className="flex items-center space-x-2.5">
+                <div className="w-7 h-7 rounded-[10px] bg-gradient-to-b from-[#946672] to-[#895C68] flex items-center justify-center text-white">
+                  <Bot className="w-3.5 h-3.5" />
+                </div>
+                <span className={`font-semibold text-sm ${isDark ? 'text-[#F5EFF1]' : 'text-[#30282C]'}`}>
+                  Gitly AI
+                </span>
+              </div>
+              <button
+                onClick={() => setSidebarOpen(false)}
+                className={`w-10 h-10 rounded-full flex items-center justify-center transition active:scale-90 ${
+                  isDark ? 'hover:bg-white/10 text-[#C8BFC3]' : 'hover:bg-[#F3ECEF] text-[#71666B]'
+                }`}
+                aria-label="Close Navigation Drawer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Repository Info & Actions Card */}
+            <div className={`p-3.5 border-b space-y-2.5 ${isDark ? 'border-white/10' : 'border-[#E9E1E4]'}`}>
+              <div className={`p-3 rounded-2xl border ${
+                isDark ? 'bg-white/[0.04] border-white/10' : 'bg-white/85 border-[#E9E1E4]'
+              }`}>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center space-x-2 min-w-0">
+                    <GitBranch className="w-3.5 h-3.5 text-[#895C68] shrink-0" />
+                    <span className={`font-mono text-xs font-semibold truncate ${
+                      isDark ? 'text-[#F5EFF1]' : 'text-[#30282C]'
+                    }`}>
+                      {analysis.repositoryName}
+                    </span>
+                  </div>
+                  <a
+                    href={analysis.repositoryUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="p-1.5 text-[#71666B] hover:text-[#895C68] shrink-0"
+                    title="Open on GitHub"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                </div>
+                <div className="text-[10px] font-mono text-[#998D92] mt-1">
+                  {analysis.branch || 'main'} • {analysis.totalFiles} files
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  onClick={handleSwitchRepo}
+                  className={`py-2 px-3 rounded-xl text-xs font-medium border transition min-h-[40px] ${
+                    isDark
+                      ? 'border-white/10 bg-white/[0.04] text-[#E5DCE0] hover:bg-white/10'
+                      : 'border-[#E9E1E4] bg-white/85 text-[#30282C] hover:bg-[#F3ECEF]'
+                  }`}
+                >
+                  Switch Repo
+                </button>
+                <button
+                  onClick={() => {
+                    setSidebarOpen(false);
+                    handleClearCache();
+                  }}
+                  disabled={cacheClearing}
+                  className={`py-2 px-3 rounded-xl text-xs font-medium border flex items-center justify-center space-x-1.5 transition min-h-[40px] ${
+                    isDark
+                      ? 'border-white/10 bg-white/[0.04] text-[#C8BFC3] hover:bg-white/10'
+                      : 'border-[#E9E1E4] bg-white/85 text-[#71666B] hover:bg-[#F3ECEF]'
+                  }`}
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${cacheClearing ? 'animate-spin text-[#895C68]' : ''}`} />
+                  <span>Clear Cache</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Scrollable Drawer Content */}
+            <div className="flex-1 overflow-y-auto touch-scroll p-3.5 space-y-5">
+              {/* Primary Workspace Views */}
+              <div className="space-y-1">
+                <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider font-mono text-[#998D92]">
+                  Workspace
+                </div>
+                {navTabs.map(tab => {
+                  const Icon = tab.icon;
+                  const isActive = activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      onClick={() => {
+                        setActiveTab(tab.id as any);
+                        setSidebarOpen(false);
+                      }}
+                      className={`w-full px-3 py-2.5 rounded-2xl text-xs font-medium flex items-center justify-between transition min-h-[44px] ${
+                        isActive
+                          ? isDark
+                            ? 'bg-[#895C68]/30 text-[#F5EFF1] border border-[#A77D87]/35'
+                            : 'bg-[#F0E6E9] text-[#895C68] font-semibold'
+                          : isDark
+                          ? 'text-[#C8BFC3] hover:bg-white/[0.06]'
+                          : 'text-[#30282C] hover:bg-[#F3ECEF]'
+                      }`}
+                    >
+                      <span className="flex items-center space-x-2.5">
+                        <Icon className={`w-4 h-4 ${isActive ? 'text-[#895C68]' : 'text-[#998D92]'}`} />
+                        <span>{tab.label}</span>
+                      </span>
+                      {tab.count !== null && (
+                        <span className={`text-[10px] font-mono px-2 py-0.5 rounded-full ${
+                          isDark ? 'bg-white/10 text-[#E5DCE0]' : 'bg-white/90 text-[#71666B] border border-[#E9E1E4]'
+                        }`}>
+                          {tab.count}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* New Chat & Deep Dives */}
+              <div className="space-y-2">
+                <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider font-mono text-[#998D92]">
+                  Copilot Prompts
+                </div>
+                <button
+                  onClick={handleResetToNewChat}
+                  className={`w-full py-2.5 px-3.5 rounded-2xl flex items-center justify-between text-xs font-medium min-h-[44px] ${
+                    isDark
+                      ? 'liquid-glass-interactive text-[#F5EFF1]'
+                      : 'liquid-glass-light-interactive text-[#30282C]'
+                  }`}
+                >
+                  <span className="flex items-center space-x-2">
+                    <Plus className="w-4 h-4 text-[#895C68]" />
+                    <span>New chat</span>
+                  </span>
+                  <MessageSquare className="w-3.5 h-3.5 text-[#998D92]" />
+                </button>
+
+                <div className="space-y-1 pt-1">
+                  {defaultQuestions.map(item => {
+                    const Icon = item.icon;
+                    return (
+                      <button
+                        key={item.id}
+                        onClick={() => {
+                          setActiveTab('chat');
+                          setSidebarOpen(false);
+                          askQuestion(item.prompt);
+                        }}
+                        className={`w-full text-left px-3 py-2.5 rounded-2xl text-xs flex items-center space-x-2.5 transition min-h-[44px] ${
+                          isDark
+                            ? 'hover:bg-white/[0.07] text-[#C8BFC3] hover:text-[#F5EFF1]'
+                            : 'hover:bg-[#F3ECEF] text-[#71666B] hover:text-[#30282C]'
+                        }`}
+                      >
+                        <Icon className="w-4 h-4 text-[#895C68] shrink-0" />
+                        <span className="font-medium truncate">{item.title}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* 1. APPLE LIQUID GLASS LANDING PAGE (RESPONSIVE 320px -> 1920px)           */}
       {/* ========================================================================= */}
       {!analysis ? (
-        <main className="flex-1 flex flex-col items-center justify-center p-6 text-center max-w-3xl mx-auto w-full relative z-10 my-auto">
-          {/* Centered Apple-style App Squircle */}
-          <div className="relative mb-8 group">
-            <div className="w-20 h-20 rounded-[28px] bg-gradient-to-br from-emerald-400 to-teal-600 flex items-center justify-center text-black shadow-[0_16px_40px_rgba(52,211,153,0.35),inset_0_2px_0_rgba(255,255,255,0.45)] transform group-hover:scale-105 transition-all duration-300">
-              <Bot className="w-10 h-10 text-[#05070A]" />
+        <main className="flex-1 flex flex-col items-center justify-center px-4 py-8 sm:p-6 text-center max-w-3xl mx-auto w-full relative z-10 my-auto">
+          {/* App Squircle */}
+          <div className="relative mb-6 sm:mb-7 group">
+            <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-[22px] sm:rounded-[26px] bg-gradient-to-b from-[#966874] to-[#895C68] flex items-center justify-center text-white shadow-[0_18px_40px_-8px_rgba(137,92,104,0.32)] overflow-hidden transform group-hover:scale-105 transition-all duration-300">
+              <div className="absolute inset-0 bg-gradient-to-b from-white/35 via-transparent to-transparent pointer-events-none" />
+              <Bot className="w-8 h-8 sm:w-10 sm:h-10 text-white relative z-10" />
             </div>
-            <div className="absolute inset-0 rounded-[28px] border border-white/25 pointer-events-none" />
+            <div className="absolute inset-0 rounded-[22px] sm:rounded-[26px] border border-white/30 pointer-events-none" />
           </div>
 
-          <h1 className={`text-3xl md:text-5xl font-semibold tracking-tight mb-3 ${
-            isDark ? 'text-white' : 'text-slate-900'
+          {/* Claude-Inspired Lora Heading */}
+          <h1 className={`font-serif text-[28px] leading-[1.2] sm:text-4xl md:text-[44px] md:leading-[1.15] font-normal tracking-tight mb-3 px-2 ${
+            isDark ? 'text-[#F5EFF1]' : 'text-[#30282C]'
           }`}>
-            Visual intelligence for any repository.
+            Visual intelligence for code.
           </h1>
 
-          <p className={`text-sm md:text-base max-w-lg mx-auto mb-10 leading-relaxed font-normal ${
-            isDark ? 'text-slate-400' : 'text-slate-600'
+          <p className={`text-[13px] sm:text-sm md:text-[15px] max-w-lg mx-auto mb-7 sm:mb-9 leading-relaxed font-normal px-2 ${
+            isDark ? 'text-[#A89EA3]' : 'text-[#71666B]'
           }`}>
-            Inspect architecture topology, query data models, and understand full codebases with Apple-grade Liquid Glass simplicity.
+            Explore architecture topology, inspect data models, and understand complex codebases with refined clarity.
           </p>
 
-          {/* Liquid Glass Search Pill */}
+          {/* Responsive Floating Liquid Glass Search Pill / Card */}
           <form
             onSubmit={handleAnalyze}
-            className={`w-full rounded-full p-2 pl-4 flex items-center gap-2 transition-all duration-300 ${
-              isDark ? 'liquid-glass-pill hover:border-white/25' : 'liquid-glass-light-pill'
+            className={`w-full rounded-3xl sm:rounded-full p-3 sm:p-2 sm:pl-4 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 sm:gap-2 transition-all duration-300 ${
+              isDark ? 'liquid-glass-pill' : 'liquid-glass-light-pill'
             }`}
           >
-            <div className="text-slate-400 shrink-0">
-              <FolderGit2 className="w-5 h-5 text-emerald-400" />
+            <div className="flex items-center gap-2 flex-1 min-w-0">
+              <div className="shrink-0 pl-1 sm:pl-0">
+                <FolderGit2 className={`w-5 h-5 ${isDark ? 'text-[#C49AA6]' : 'text-[#71666B]'}`} />
+              </div>
+
+              <input
+                type="text"
+                required
+                value={repoUrl}
+                onChange={e => setRepoUrl(e.target.value)}
+                placeholder="Paste public GitHub repository URL..."
+                className={`flex-1 min-w-0 bg-transparent px-1 sm:px-2 py-2 text-sm focus:outline-none ${
+                  isDark ? 'text-[#F5EFF1] placeholder-[#998D92]' : 'text-[#30282C] placeholder-[#998D92]'
+                }`}
+              />
             </div>
 
-            <input
-              type="text"
-              required
-              value={repoUrl}
-              onChange={e => setRepoUrl(e.target.value)}
-              placeholder="Paste public GitHub repository URL..."
-              className={`flex-1 bg-transparent px-2 py-2 text-xs md:text-sm focus:outline-none ${
-                isDark ? 'text-white placeholder-slate-500' : 'text-slate-900 placeholder-slate-400'
-              }`}
-            />
+            <div className="flex items-center gap-2 shrink-0">
+              <input
+                type="text"
+                value={branch}
+                onChange={e => setBranch(e.target.value)}
+                placeholder="branch (opt)"
+                className={`flex-1 sm:flex-none sm:w-28 bg-transparent px-3 py-2 sm:py-1.5 text-xs font-mono rounded-2xl sm:rounded-full border focus:outline-none transition-colors min-h-[40px] sm:min-h-0 ${
+                  isDark
+                    ? 'border-white/10 text-[#EAE2E5] placeholder-[#998D92] focus:border-[#A77D87]'
+                    : 'border-[#E9E1E4] bg-[#F7F5F5]/60 text-[#30282C] placeholder-[#998D92] focus:border-[#895C68]'
+                }`}
+              />
 
-            <input
-              type="text"
-              value={branch}
-              onChange={e => setBranch(e.target.value)}
-              placeholder="branch (opt)"
-              className={`w-28 bg-transparent px-3 py-1.5 text-xs font-mono rounded-full border focus:outline-none transition-colors ${
-                isDark
-                  ? 'border-white/10 text-slate-200 placeholder-slate-500 focus:border-emerald-400/50'
-                  : 'border-black/10 text-slate-700 placeholder-slate-400'
-              }`}
-            />
-
-            <button
-              type="submit"
-              disabled={loading || !repoUrl.trim()}
-              className={`w-11 h-11 rounded-full flex items-center justify-center shrink-0 transition-all duration-200 active:scale-90 ${
-                repoUrl.trim() && !loading
-                  ? 'bg-gradient-to-br from-emerald-400 to-teal-500 text-black shadow-[0_4px_16px_rgba(52,211,153,0.4)] hover:brightness-105'
-                  : isDark
-                  ? 'bg-white/5 text-slate-600 border border-white/5 cursor-not-allowed'
-                  : 'bg-black/5 text-slate-400 cursor-not-allowed'
-              }`}
-              title="Analyze Repository"
-            >
-              {loading ? <RefreshCw className="w-4 h-4 animate-spin text-black" /> : <ArrowUp className="w-4 h-4" />}
-            </button>
+              <button
+                type="submit"
+                disabled={loading || !repoUrl.trim()}
+                className={`h-11 px-5 sm:px-0 sm:w-11 rounded-2xl sm:rounded-full flex items-center justify-center gap-1.5 shrink-0 transition-all duration-200 text-xs font-medium ${
+                  repoUrl.trim() && !loading
+                    ? 'burgundy-glass-btn'
+                    : isDark
+                    ? 'bg-white/5 text-[#71666B] border border-white/5 cursor-not-allowed'
+                    : 'bg-[#F0ECEE] text-[#998D92] border border-[#E9E1E4] cursor-not-allowed'
+                }`}
+                title="Analyze Repository"
+              >
+                <span className="sm:hidden">{loading ? 'Analyzing...' : 'Analyze'}</span>
+                {loading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <ArrowUp className="w-4 h-4" />}
+              </button>
+            </div>
           </form>
 
-          {/* Sample quick pills */}
-          <div className="flex flex-wrap items-center justify-center gap-2 mt-5 text-xs">
-            <span className={`text-[11px] ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>Popular:</span>
+          {/* Quick-Launch Repository Pills */}
+          <div className="flex flex-wrap items-center justify-center gap-2 mt-6 text-xs">
+            <span className="text-[11px] font-medium text-[#998D92] w-full sm:w-auto mb-0.5 sm:mb-0">Quick Explore:</span>
             {[
-              { label: 'react', url: 'https://github.com/facebook/react' },
+              { label: 'facebook/react', url: 'https://github.com/facebook/react' },
               { label: 'fastapi', url: 'https://github.com/fastapi/fastapi' },
               { label: 'express', url: 'https://github.com/expressjs/express' },
               { label: 'spring-petclinic', url: 'https://github.com/spring-projects/spring-petclinic' }
@@ -1286,10 +1807,10 @@ export function App() {
                 key={p.label}
                 type="button"
                 onClick={() => handleAnalyze(undefined, p.url)}
-                className={`px-3 py-1 rounded-full border font-mono text-[11px] transition-all duration-200 active:scale-95 ${
+                className={`px-3.5 py-2 sm:py-1.5 rounded-full font-mono text-[11px] transition-all duration-200 active:scale-95 min-h-[36px] ${
                   isDark
-                    ? 'bg-white/[0.04] border-white/10 text-slate-300 hover:bg-white/10 hover:text-white'
-                    : 'bg-white border-black/10 text-slate-700 hover:bg-slate-50'
+                    ? 'liquid-glass-ultra-thin hover:border-[#A77D87]/40 text-[#C8BFC3] hover:text-white'
+                    : 'liquid-glass-light-ultra-thin hover:bg-[#F3ECEF] hover:border-[#D9CCD1] text-[#71666B] hover:text-[#30282C]'
                 }`}
               >
                 {p.label}
@@ -1297,28 +1818,36 @@ export function App() {
             ))}
           </div>
 
-          {/* Loading Indicator Card */}
+          {/* Liquid Glass Progress Card */}
           {loading && (
-            <div className={`mt-8 p-5 rounded-3xl flex items-center space-x-4 text-xs animate-pulse max-w-md w-full ${
+            <div className={`mt-7 p-4 sm:p-5 rounded-3xl flex items-center space-x-3.5 sm:space-x-4 text-xs max-w-md w-full ${
               isDark ? 'liquid-glass' : 'liquid-glass-light'
             }`}>
-              <div className="w-9 h-9 rounded-2xl bg-emerald-400/20 flex items-center justify-center shrink-0">
-                <RefreshCw className="w-4 h-4 animate-spin text-emerald-400" />
+              <div className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 border ${
+                isDark ? 'bg-[#895C68]/20 border-[#A77D87]/30' : 'bg-[#F6EEF0] border-[#E9E1E4]'
+              }`}>
+                <RefreshCw className="w-5 h-5 animate-spin text-[#895C68]" />
               </div>
-              <div className="text-left font-mono">
-                <div className="font-semibold text-emerald-400">Analyzing architecture & dependencies...</div>
-                <div className={`text-[11px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                  Synthesizing file topology, data models, and Gitly AI copilot.
+              <div className="text-left font-mono min-w-0">
+                <div className={`font-semibold ${isDark ? 'text-[#DFBAC4]' : 'text-[#895C68]'}`}>
+                  Synthesizing codebase architecture...
+                </div>
+                <div className={`text-[11px] mt-0.5 ${isDark ? 'text-[#A89EA3]' : 'text-[#71666B]'}`}>
+                  Extracting layers, data models, and Gitly AI copilot.
                 </div>
               </div>
             </div>
           )}
 
-          {/* Error Message */}
+          {/* Error Notification */}
           {error && (
-            <div className="mt-8 p-4 rounded-3xl bg-rose-500/10 border border-rose-500/20 text-rose-300 text-xs flex items-center space-x-3 text-left font-mono max-w-md w-full shadow-[0_8px_24px_rgba(244,63,94,0.15)]">
-              <AlertCircle className="w-5 h-5 shrink-0 text-rose-400" />
-              <span>{error}</span>
+            <div className={`mt-7 p-4 rounded-3xl border text-xs flex items-center space-x-3 text-left font-mono max-w-md w-full break-words ${
+              isDark
+                ? 'bg-[#895C68]/15 border-[#A77D87]/35 text-[#F0D8DF]'
+                : 'bg-[#F6EEF0] border-[#DFC7CE] text-[#6E3F4C]'
+            }`}>
+              <AlertCircle className="w-5 h-5 shrink-0 text-[#895C68]" />
+              <span className="min-w-0">{error}</span>
             </div>
           )}
         </main>
@@ -1326,41 +1855,41 @@ export function App() {
         /* ========================================================================= */
         /* 2. REPOSITORY ANALYZED INTERFACE                                          */
         /* ========================================================================= */
-        <div className="flex-1 flex flex-col overflow-hidden pt-3">
-          <div className="flex-1 flex overflow-hidden">
+        <div className="flex-1 flex flex-col overflow-hidden pt-2 sm:pt-3 relative z-10">
+          <div className="flex-1 flex overflow-hidden min-w-0">
             {/* ------------------------------------------------------------------- */}
             {/* TAB 1: GITLY AI COPILOT INTERFACE                                   */}
             {/* ------------------------------------------------------------------- */}
             {activeTab === 'chat' && (
-              <div className="flex-1 flex w-full h-[calc(100vh-80px)] overflow-hidden">
-                {/* Left Translucent Frosted Glass Sidebar */}
+              <div className="flex-1 flex w-full h-[calc(100dvh-70px)] sm:h-[calc(100dvh-80px)] overflow-hidden min-w-0">
+                {/* Desktop Docked Frosted Glass Sidebar (lg+ only; mobile/tablet uses slide-out drawer) */}
                 {sidebarOpen && (
-                  <aside className={`w-64 md:w-72 border-r flex flex-col shrink-0 transition-all duration-300 ${
-                    isDark ? 'bg-black/30 border-white/10 backdrop-blur-xl' : 'bg-white/60 border-black/10 backdrop-blur-xl'
+                  <aside className={`hidden lg:flex w-64 xl:w-72 border-r flex-col shrink-0 transition-all duration-300 backdrop-blur-2xl ${
+                    isDark
+                      ? 'bg-black/25 border-white/10'
+                      : 'bg-[#F0ECEE]/70 border-[#E9E1E4]'
                   }`}>
                     {/* Top: New Chat Button */}
-                    <div className="p-3 border-b border-white/5">
+                    <div className={`p-3.5 border-b ${isDark ? 'border-white/5' : 'border-[#E9E1E4]'}`}>
                       <button
                         onClick={handleResetToNewChat}
-                        className={`w-full py-2.5 px-3.5 rounded-2xl border flex items-center justify-between text-xs font-medium transition-all duration-200 active:scale-98 ${
+                        className={`w-full py-2.5 px-3.5 rounded-2xl flex items-center justify-between text-xs font-medium ${
                           isDark
-                            ? 'liquid-glass-interactive text-white'
-                            : 'liquid-glass-light-interactive text-slate-900'
+                            ? 'liquid-glass-interactive text-[#F5EFF1]'
+                            : 'liquid-glass-light-interactive text-[#30282C]'
                         }`}
                       >
                         <span className="flex items-center space-x-2">
-                          <Plus className="w-4 h-4 text-emerald-400" />
+                          <Plus className="w-4 h-4 text-[#895C68]" />
                           <span>New chat</span>
                         </span>
-                        <MessageSquare className="w-3.5 h-3.5 text-slate-400" />
+                        <MessageSquare className="w-3.5 h-3.5 text-[#998D92]" />
                       </button>
                     </div>
 
                     {/* Explore Deep Dives */}
                     <div className="flex-1 overflow-y-auto p-3 space-y-1">
-                      <div className={`px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider font-mono ${
-                        isDark ? 'text-slate-400' : 'text-slate-500'
-                      }`}>
+                      <div className="px-2 py-1.5 text-[10px] font-semibold uppercase tracking-wider font-mono text-[#998D92]">
                         Deep Dives
                       </div>
                       {defaultQuestions.map(item => {
@@ -1369,14 +1898,18 @@ export function App() {
                           <button
                             key={item.id}
                             onClick={() => askQuestion(item.prompt)}
-                            className={`w-full text-left p-2.5 rounded-2xl text-xs flex items-center space-x-2.5 transition-all duration-200 group active:scale-98 ${
+                            className={`w-full text-left p-2.5 rounded-2xl text-xs flex items-center space-x-2.5 transition-all duration-200 group active:scale-[0.99] ${
                               isDark
-                                ? 'hover:bg-white/[0.08] text-slate-300 hover:text-white'
-                                : 'hover:bg-black/5 text-slate-700 hover:text-slate-950'
+                                ? 'hover:bg-white/[0.07] text-[#C8BFC3] hover:text-[#F5EFF1]'
+                                : 'hover:bg-[#F3ECEF] text-[#71666B] hover:text-[#30282C]'
                             }`}
                           >
-                            <div className="w-7 h-7 rounded-xl bg-white/[0.05] border border-white/10 flex items-center justify-center shrink-0 group-hover:bg-emerald-500/20 group-hover:border-emerald-500/30 transition-colors">
-                              <Icon className="w-3.5 h-3.5 text-emerald-400" />
+                            <div className={`w-7 h-7 rounded-xl border flex items-center justify-center shrink-0 transition-colors ${
+                              isDark
+                                ? 'bg-white/[0.04] border-white/10 text-[#998D92] group-hover:bg-[#895C68]/25 group-hover:border-[#A77D87]/35 group-hover:text-[#DFBAC4]'
+                                : 'bg-[#FFFFFF]/80 border-[#E9E1E4] text-[#71666B] group-hover:bg-[#F6EEF0] group-hover:border-[#DFCFD4] group-hover:text-[#895C68]'
+                            }`}>
+                              <Icon className="w-3.5 h-3.5" />
                             </div>
                             <div className="truncate flex-1">
                               <div className="font-medium truncate">{item.title}</div>
@@ -1388,21 +1921,23 @@ export function App() {
 
                     {/* Sidebar Footer: Glass Repository Card */}
                     <div className={`p-3.5 border-t text-[11px] font-mono space-y-1.5 ${
-                      isDark ? 'border-white/10 bg-black/20 text-slate-400' : 'border-black/10 bg-white/40 text-slate-600'
+                      isDark ? 'border-white/10 bg-black/20 text-[#998D92]' : 'border-[#E9E1E4] bg-white/55 text-[#71666B]'
                     }`}>
                       <div className="flex items-center justify-between">
-                        <span className="font-semibold truncate text-slate-200">{analysis.repositoryName}</span>
+                        <span className={`font-semibold truncate ${isDark ? 'text-[#EAE2E5]' : 'text-[#30282C]'}`}>
+                          {analysis.repositoryName}
+                        </span>
                         <a
                           href={analysis.repositoryUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="hover:text-emerald-400 flex items-center space-x-1 transition-colors"
+                          className="hover:text-[#895C68] flex items-center space-x-1 transition-colors"
                           title="Open on GitHub"
                         >
                           <ExternalLink className="w-3.5 h-3.5" />
                         </a>
                       </div>
-                      <div className="text-[10px] text-slate-500">
+                      <div className="text-[10px] text-[#998D92]">
                         {analysis.totalFiles} files • {Object.keys(analysis.languageDistribution || {})[0] || 'Code'}
                       </div>
                     </div>
@@ -1410,45 +1945,54 @@ export function App() {
                 )}
 
                 {/* Center Conversation Stream & Floating Prompt Dock */}
-                <main className="flex-1 flex flex-col h-full overflow-hidden relative">
+                <main className="flex-1 flex flex-col h-full overflow-hidden relative min-w-0">
                   {/* Messages Scroll Area */}
-                  <div className="flex-1 overflow-y-auto px-4 py-6">
-                    <div className="max-w-3xl mx-auto space-y-6">
+                  <div className="flex-1 overflow-y-auto touch-scroll px-3 sm:px-4 pt-3 sm:pt-6 pb-2">
+                    <div className="max-w-3xl mx-auto space-y-5 sm:space-y-6 min-w-0">
                       {chatMessages.length === 1 && chatMessages[0].role === 'assistant' ? (
-                        /* Starter View with Liquid Glass Prompt Cards */
-                        <div className="py-8 space-y-8 text-center">
-                          <div className="w-14 h-14 rounded-[22px] bg-gradient-to-br from-emerald-400 to-teal-500 flex items-center justify-center text-black mx-auto shadow-[0_12px_32px_rgba(52,211,153,0.35),inset_0_2px_0_rgba(255,255,255,0.4)]">
-                            <Bot className="w-7 h-7 text-[#05070A]" />
+                        /* Starter View with Apple Liquid Glass Suggestion Tiles */
+                        <div className="py-4 sm:py-8 space-y-6 sm:space-y-8 text-center">
+                          <div className="relative w-14 h-14 sm:w-16 sm:h-16 rounded-[20px] sm:rounded-[22px] bg-gradient-to-b from-[#966874] to-[#895C68] flex items-center justify-center text-white mx-auto shadow-[0_12px_30px_-6px_rgba(137,92,104,0.32)] overflow-hidden">
+                            <div className="absolute inset-0 bg-gradient-to-b from-white/30 via-transparent to-transparent pointer-events-none" />
+                            <Bot className="w-7 h-7 sm:w-8 sm:h-8 text-white relative z-10" />
                           </div>
 
-                          <div>
-                            <h2 className={`text-2xl font-semibold mb-2 tracking-tight ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                              What would you like to explore in {analysis.repositoryName}?
+                          <div className="px-2">
+                            <h2 className={`font-serif text-xl sm:text-[26px] font-normal mb-2 tracking-tight ${
+                              isDark ? 'text-[#F5EFF1]' : 'text-[#30282C]'
+                            }`}>
+                              Explore {analysis.repositoryName} with Gitly AI
                             </h2>
-                            <p className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                              Ask architecture questions, request interactive sequence diagrams, or choose a topic:
+                            <p className={`text-xs ${isDark ? 'text-[#A89EA3]' : 'text-[#71666B]'}`}>
+                              Ask architecture questions, request sequence diagrams, or choose a topic:
                             </p>
                           </div>
 
-                          {/* 4 Apple-style Liquid Glass Suggestion Cards */}
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 text-left">
+                          {/* 4 Apple Liquid Glass Suggestion Cards */}
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-3.5 text-left">
                             {defaultQuestions.slice(0, 4).map(card => {
                               const Icon = card.icon;
                               return (
                                 <button
                                   key={card.id}
                                   onClick={() => askQuestion(card.prompt)}
-                                  className={`p-4 rounded-3xl text-left transition-all duration-200 flex flex-col justify-between space-y-2.5 ${
+                                  className={`p-3.5 sm:p-4 rounded-2xl sm:rounded-3xl text-left flex flex-col justify-between space-y-2 sm:space-y-2.5 group min-h-[76px] ${
                                     isDark ? 'liquid-glass-interactive' : 'liquid-glass-light-interactive'
                                   }`}
                                 >
                                   <div className="flex items-center space-x-2.5">
-                                    <div className="w-8 h-8 rounded-xl bg-white/[0.06] border border-white/10 flex items-center justify-center">
-                                      <Icon className="w-4 h-4 text-emerald-400" />
+                                    <div className={`w-8 h-8 rounded-xl border flex items-center justify-center transition-colors shrink-0 ${
+                                      isDark
+                                        ? 'bg-white/[0.05] border-white/10 text-[#C8BFC3] group-hover:bg-[#895C68]/25 group-hover:text-[#DFBAC4]'
+                                        : 'bg-[#F7F5F5] border-[#E9E1E4] text-[#71666B] group-hover:bg-[#F6EEF0] group-hover:text-[#895C68]'
+                                    }`}>
+                                      <Icon className="w-4 h-4" />
                                     </div>
-                                    <span className="font-semibold text-xs tracking-tight">{card.title}</span>
+                                    <span className={`font-semibold text-xs tracking-tight ${isDark ? 'text-[#F5EFF1]' : 'text-[#30282C]'}`}>
+                                      {card.title}
+                                    </span>
                                   </div>
-                                  <div className={`text-[11px] leading-relaxed ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                                  <div className={`text-[11px] leading-relaxed ${isDark ? 'text-[#A89EA3]' : 'text-[#71666B]'}`}>
                                     {card.description}
                                   </div>
                                 </button>
@@ -1461,42 +2005,43 @@ export function App() {
                         chatMessages.map((m, idx) => (
                           <div
                             key={idx}
-                            className={`flex items-start gap-3.5 ${
+                            className={`flex items-start gap-2.5 sm:gap-3.5 min-w-0 ${
                               m.role === 'user' ? 'justify-end' : 'justify-start'
                             }`}
                           >
                             {m.role === 'assistant' && (
-                              <div className="w-8 h-8 rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-500 flex items-center justify-center text-black shrink-0 mt-0.5 shadow-[0_4px_12px_rgba(52,211,153,0.3)]">
-                                <Bot className="w-4 h-4 text-[#05070A]" />
+                              <div className="relative w-7 h-7 sm:w-8 sm:h-8 rounded-xl sm:rounded-2xl bg-gradient-to-b from-[#966874] to-[#895C68] flex items-center justify-center text-white shrink-0 mt-0.5 shadow-[0_4px_12px_rgba(137,92,104,0.25)] overflow-hidden">
+                                <div className="absolute inset-0 bg-gradient-to-b from-white/25 via-transparent to-transparent pointer-events-none" />
+                                <Bot className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-white relative z-10" />
                               </div>
                             )}
 
                             <div
-                              className={`leading-relaxed text-xs md:text-sm ${
+                              className={`leading-relaxed text-[13px] sm:text-xs md:text-sm min-w-0 ${
                                 m.role === 'user'
                                   ? isDark
-                                    ? 'liquid-glass-pill rounded-[24px] rounded-tr-md px-5 py-3 max-w-xl text-white'
-                                    : 'liquid-glass-light-pill rounded-[24px] rounded-tr-md px-5 py-3 max-w-xl text-slate-900'
-                                  : 'flex-1 max-w-3xl'
+                                    ? 'liquid-glass-user-bubble rounded-[20px] sm:rounded-[22px] rounded-tr-sm px-4 sm:px-5 py-2.5 sm:py-3 max-w-[86%] sm:max-w-xl break-words'
+                                    : 'liquid-glass-light-user-bubble rounded-[20px] sm:rounded-[22px] rounded-tr-sm px-4 sm:px-5 py-2.5 sm:py-3 max-w-[86%] sm:max-w-xl break-words'
+                                  : 'flex-1 max-w-full sm:max-w-3xl'
                               }`}
                             >
                               {/* Assistant Reasoning Accordion */}
                               {m.thoughts && m.thoughts.length > 0 && (
-                                <details className="mb-3.5 border-b border-white/10 pb-2.5 text-xs group">
-                                  <summary className={`cursor-pointer font-mono flex items-center space-x-2 select-none ${
-                                    isDark ? 'text-slate-400 hover:text-emerald-300' : 'text-slate-500 hover:text-emerald-600'
+                                <details className={`mb-3 border-b pb-2 text-xs group ${isDark ? 'border-white/10' : 'border-[#E9E1E4]'}`}>
+                                  <summary className={`cursor-pointer font-mono flex items-center space-x-2 select-none py-0.5 ${
+                                    isDark ? 'text-[#A89EA3] hover:text-[#DFBAC4]' : 'text-[#71666B] hover:text-[#895C68]'
                                   }`}>
-                                    <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
-                                    <span>Thought for {m.thoughts.length} steps</span>
-                                    <ChevronRight className="w-3.5 h-3.5 transition-transform group-open:rotate-90 ml-auto" />
+                                    <Sparkles className="w-3.5 h-3.5 text-[#895C68] shrink-0" />
+                                    <span className="truncate">Thought for {m.thoughts.length} steps</span>
+                                    <ChevronRight className="w-3.5 h-3.5 transition-transform group-open:rotate-90 ml-auto shrink-0" />
                                   </summary>
-                                  <div className={`mt-2.5 pl-3 border-l space-y-1.5 font-mono text-[11px] ${
-                                    isDark ? 'border-emerald-400/40 text-slate-300' : 'border-emerald-500 text-slate-600'
+                                  <div className={`mt-2 pl-3 border-l space-y-1.5 font-mono text-[11px] ${
+                                    isDark ? 'border-[#A77D87]/40 text-[#C8BFC3]' : 'border-[#A77D87]/60 text-[#71666B]'
                                   }`}>
                                     {m.thoughts.map((t, i) => (
-                                      <div key={i} className="flex items-center space-x-2">
-                                        <Check className="w-3 h-3 text-emerald-400 shrink-0" />
-                                        <span>{t}</span>
+                                      <div key={i} className="flex items-start space-x-2">
+                                        <Check className="w-3 h-3 text-[#895C68] shrink-0 mt-0.5" />
+                                        <span className="min-w-0 break-words">{t}</span>
                                       </div>
                                     ))}
                                   </div>
@@ -1506,15 +2051,15 @@ export function App() {
                               {m.role === 'assistant' ? (
                                 <MarkdownViewer content={m.text} isDark={isDark} />
                               ) : (
-                                <div>{m.text}</div>
+                                <div className="whitespace-pre-wrap break-words">{m.text}</div>
                               )}
 
-                              {/* Referenced Files Pill List */}
+                              {/* Referenced Files Pill List (Horizontally scrollable on narrow mobile, wraps on sm+) */}
                               {m.files && m.files.length > 0 && (
-                                <div className={`mt-3.5 pt-3 border-t flex flex-wrap items-center gap-1.5 ${
-                                  isDark ? 'border-white/10' : 'border-black/10'
+                                <div className={`mt-3.5 pt-3 border-t flex items-center gap-1.5 overflow-x-auto sm:flex-wrap sm:overflow-visible pb-1 sm:pb-0 touch-scroll ${
+                                  isDark ? 'border-white/10' : 'border-[#E9E1E4]'
                                 }`}>
-                                  <span className="text-[10px] text-slate-400 font-mono">Referenced:</span>
+                                  <span className="text-[10px] text-[#998D92] font-mono shrink-0">Files:</span>
                                   {m.files.map((f, i) => (
                                     <button
                                       key={i}
@@ -1533,11 +2078,12 @@ export function App() {
                                         const target = findNode(analysis?.fileTree || []);
                                         if (target) handleSelectFile(target);
                                       }}
-                                      className={`text-[10px] font-mono px-2.5 py-0.5 rounded-full transition-all duration-200 border ${
+                                      className={`text-[10px] font-mono px-2.5 py-1 sm:py-0.5 rounded-full transition-all duration-200 border shrink-0 max-w-[240px] truncate ${
                                         isDark
-                                          ? 'bg-white/[0.05] hover:bg-emerald-400/20 text-slate-300 hover:text-emerald-300 border-white/10'
-                                          : 'bg-black/[0.04] hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 border-black/10'
+                                          ? 'bg-white/[0.04] hover:bg-[#895C68]/25 text-[#C8BFC3] hover:text-[#F5EFF1] border-white/10'
+                                          : 'bg-[#FFFFFF]/80 hover:bg-[#F0E6E9] text-[#71666B] hover:text-[#895C68] border-[#E9E1E4]'
                                       }`}
+                                      title={f}
                                     >
                                       {f}
                                     </button>
@@ -1546,9 +2092,9 @@ export function App() {
                               )}
 
                               {/* Message Footer: Engine & IST Timestamp */}
-                              <div className={`mt-2 text-[10px] font-mono flex items-center space-x-2 ${
-                                isDark ? 'text-slate-500' : 'text-slate-400'
-                              } ${m.role === 'user' ? 'justify-end text-slate-400' : 'justify-start'}`}>
+                              <div className={`mt-2 text-[10px] font-mono flex items-center flex-wrap gap-x-2 gap-y-0.5 text-[#998D92] ${
+                                m.role === 'user' ? 'justify-end' : 'justify-start'
+                              }`}>
                                 {m.role === 'assistant' && (
                                   <>
                                     <span>{m.engine || (geminiActive ? 'Gemini 3.5 Flash' : 'Gitly AI Engine')}</span>
@@ -1564,60 +2110,77 @@ export function App() {
 
                       {/* Assistant Typing Bubble */}
                       {chatLoading && (
-                        <div className="flex items-start gap-3.5 justify-start">
-                          <div className="w-8 h-8 rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-500 flex items-center justify-center text-black shrink-0 mt-0.5 shadow-[0_4px_12px_rgba(52,211,153,0.3)]">
-                            <Bot className="w-4 h-4 text-[#05070A]" />
+                        <div className="flex items-start gap-2.5 sm:gap-3.5 justify-start">
+                          <div className="relative w-7 h-7 sm:w-8 sm:h-8 rounded-xl sm:rounded-2xl bg-gradient-to-b from-[#966874] to-[#895C68] flex items-center justify-center text-white shrink-0 mt-0.5 shadow-[0_4px_12px_rgba(137,92,104,0.25)] overflow-hidden">
+                            <Bot className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-white" />
                           </div>
-                          <div className={`p-4 rounded-3xl flex items-center space-x-3 text-xs font-mono ${
-                            isDark ? 'liquid-glass text-slate-200' : 'liquid-glass-light text-slate-700'
+                          <div className={`p-3.5 sm:p-4 rounded-2xl sm:rounded-3xl flex items-center space-x-2.5 text-xs font-mono ${
+                            isDark ? 'liquid-glass text-[#EAE2E5]' : 'liquid-glass-light text-[#71666B]'
                           }`}>
-                            <RefreshCw className="w-4 h-4 animate-spin text-emerald-400" />
-                            <span>Gitly AI is analyzing repository logic...</span>
+                            <RefreshCw className="w-4 h-4 animate-spin text-[#895C68] shrink-0" />
+                            <span>Gitly AI is reasoning through codebase...</span>
                           </div>
                         </div>
                       )}
 
-                      <div ref={chatEndRef} className="h-6" />
+                      <div ref={chatEndRef} className="h-3 sm:h-6" />
                     </div>
                   </div>
 
-                  {/* Floating Liquid Glass Bottom Prompt Dock */}
-                  <div className="p-4 relative z-20">
+                  {/* Floating Liquid Glass Multiline Prompt Dock */}
+                  <div className={`px-2.5 sm:px-4 pt-2 transition-all duration-200 relative z-20 ${
+                    inputFocused ? 'pb-2.5 safe-pb' : 'pb-[76px] md:pb-4'
+                  }`}>
                     <form
                       onSubmit={handleSendChat}
-                      className={`max-w-3xl mx-auto rounded-full p-2 pl-4 flex items-center gap-2 transition-all duration-300 ${
-                        isDark ? 'liquid-glass-pill hover:border-white/25' : 'liquid-glass-light-pill'
+                      className={`max-w-3xl mx-auto rounded-[24px] sm:rounded-[26px] p-1.5 pl-3.5 sm:p-2 sm:pl-4 flex items-end gap-2 transition-all duration-300 ${
+                        isDark ? 'liquid-glass-pill' : 'liquid-glass-light-pill'
                       }`}
                     >
-                      <input
-                        type="text"
+                      <textarea
+                        ref={chatTextareaRef}
+                        rows={1}
                         value={chatQuestion}
+                        onFocus={() => setInputFocused(true)}
+                        onBlur={() => setTimeout(() => setInputFocused(false), 120)}
                         onChange={e => setChatQuestion(e.target.value)}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter' && !e.shiftKey) {
+                            e.preventDefault();
+                            handleSendChat();
+                          }
+                        }}
                         placeholder={`Message Gitly AI about ${analysis.repositoryName}...`}
-                        className={`flex-1 bg-transparent px-2 py-1.5 text-xs md:text-sm focus:outline-none ${
-                          isDark ? 'text-white placeholder-slate-500' : 'text-slate-900 placeholder-slate-400'
+                        className={`flex-1 min-w-0 bg-transparent px-1 sm:px-2 py-2 text-[14px] sm:text-sm leading-relaxed focus:outline-none resize-none max-h-[120px] overflow-y-auto ${
+                          isDark ? 'text-[#F5EFF1] placeholder-[#998D92]' : 'text-[#30282C] placeholder-[#998D92]'
                         }`}
                       />
 
                       <button
                         type="submit"
                         disabled={chatLoading || !chatQuestion.trim()}
-                        className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-all duration-200 active:scale-90 ${
+                        className={`w-10 h-10 sm:w-9 sm:h-9 rounded-full flex items-center justify-center shrink-0 transition-all duration-200 ${
                           chatQuestion.trim() && !chatLoading
-                            ? 'bg-gradient-to-br from-emerald-400 to-teal-500 text-black shadow-[0_4px_16px_rgba(52,211,153,0.4)] hover:brightness-105'
+                            ? 'burgundy-glass-btn'
                             : isDark
-                            ? 'bg-white/5 text-slate-600 cursor-not-allowed'
-                            : 'bg-black/5 text-slate-400 cursor-not-allowed'
+                            ? 'bg-white/5 text-[#71666B] cursor-not-allowed'
+                            : 'bg-[#F0ECEE] text-[#998D92] cursor-not-allowed'
                         }`}
                         title="Send Message"
+                        aria-label="Send Message"
                       >
                         <ArrowUp className="w-4 h-4" />
                       </button>
                     </form>
 
-                    <div className="text-center mt-2">
-                      <span className={`text-[10px] ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>
-                        Gitly AI Copilot • Press Enter to send
+                    <div className="hidden md:flex text-center mt-2 items-center justify-center space-x-1.5 text-[#998D92]">
+                      <span className="text-[10px]">Gitly Copilot</span>
+                      <span className="text-[10px]">•</span>
+                      <span className="text-[10px] flex items-center space-x-1">
+                        <span>Press</span>
+                        <kbd className={`px-1.5 py-0.2 rounded text-[9px] font-mono border ${
+                          isDark ? 'border-white/10 bg-white/5 text-[#C8BFC3]' : 'border-[#E9E1E4] bg-white/80 text-[#71666B]'
+                        }`}>Enter ↵</kbd>
                       </span>
                     </div>
                   </div>
@@ -1629,8 +2192,8 @@ export function App() {
             {/* TAB 2: ARCHITECTURE TOPOLOGY TAB                                    */}
             {/* ------------------------------------------------------------------- */}
             {activeTab === 'architecture' && (
-              <div className="flex-1 overflow-y-auto p-4 sm:p-6">
-                <div className="space-y-6 max-w-5xl mx-auto">
+              <div className="flex-1 overflow-y-auto touch-scroll p-3 sm:p-6 pb-24 md:pb-6 min-w-0">
+                <div className="space-y-4 sm:space-y-6 max-w-5xl mx-auto">
                   <MermaidChart
                     chart={analysis.architecture?.mermaidChart || analysis.architecture?.mermaidDiagram || ''}
                     title={`${analysis.repositoryName} — Architecture Topology`}
@@ -1638,28 +2201,30 @@ export function App() {
                   />
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className={`p-6 rounded-3xl ${isDark ? 'liquid-glass' : 'liquid-glass-light'}`}>
-                      <h3 className={`text-sm font-semibold mb-2.5 flex items-center space-x-2 ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                        <Share2 className="w-4 h-4 text-emerald-400" />
+                    <div className={`p-5 sm:p-6 rounded-2xl sm:rounded-3xl ${isDark ? 'liquid-glass' : 'liquid-glass-light'}`}>
+                      <h3 className={`font-serif text-base font-medium mb-2.5 flex items-center space-x-2 ${isDark ? 'text-[#F5EFF1]' : 'text-[#30282C]'}`}>
+                        <Share2 className="w-4 h-4 text-[#895C68] shrink-0" />
                         <span>Architecture Overview</span>
                       </h3>
-                      <p className={`text-xs leading-relaxed ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
+                      <p className={`text-[13px] sm:text-xs leading-[1.65] ${isDark ? 'text-[#C8BFC3]' : 'text-[#71666B]'}`}>
                         {stripHtml(analysis.architecture?.explanation || '')}
                       </p>
                     </div>
 
-                    <div className={`p-6 rounded-3xl ${isDark ? 'liquid-glass' : 'liquid-glass-light'}`}>
-                      <h3 className={`text-sm font-semibold mb-3.5 flex items-center space-x-2 ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                        <Layers className="w-4 h-4 text-emerald-400" />
+                    <div className={`p-5 sm:p-6 rounded-2xl sm:rounded-3xl ${isDark ? 'liquid-glass' : 'liquid-glass-light'}`}>
+                      <h3 className={`font-serif text-base font-medium mb-3.5 flex items-center space-x-2 ${isDark ? 'text-[#F5EFF1]' : 'text-[#30282C]'}`}>
+                        <Layers className="w-4 h-4 text-[#895C68] shrink-0" />
                         <span>Architectural Layers ({analysis.architecture?.layers?.length || 0})</span>
                       </h3>
                       <div className="space-y-2">
                         {(analysis.architecture?.layers || []).map((layer: any, idx: number) => (
                           <div key={idx} className={`p-3 rounded-2xl border text-xs ${
-                            isDark ? 'bg-white/[0.04] border-white/10' : 'bg-white/60 border-black/5'
+                            isDark ? 'bg-white/[0.04] border-white/10' : 'bg-[#F7F5F5]/80 border-[#E9E1E4]'
                           }`}>
-                            <div className={`font-semibold ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>{layer.name}</div>
-                            <div className={`text-[11px] mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>{layer.responsibility}</div>
+                            <div className={`font-semibold ${isDark ? 'text-[#F5EFF1]' : 'text-[#30282C]'}`}>{layer.name}</div>
+                            <div className={`text-[11px] mt-0.5 leading-relaxed ${isDark ? 'text-[#A89EA3]' : 'text-[#71666B]'}`}>
+                              {layer.responsibility}
+                            </div>
                           </div>
                         ))}
                       </div>
@@ -1673,19 +2238,19 @@ export function App() {
             {/* TAB 3: DATA MODELS & PERSISTENCE TAB                                */}
             {/* ------------------------------------------------------------------- */}
             {activeTab === 'database' && (
-              <div className="flex-1 overflow-y-auto p-4 sm:p-6">
-                <div className="space-y-6 max-w-5xl mx-auto">
-                  <div className={`p-6 sm:p-8 rounded-3xl ${isDark ? 'liquid-glass' : 'liquid-glass-light'}`}>
-                    <h3 className={`font-bold text-sm mb-2.5 flex items-center space-x-2 ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                      <Database className="w-4 h-4 text-emerald-400" />
+              <div className="flex-1 overflow-y-auto touch-scroll p-3 sm:p-6 pb-24 md:pb-6 min-w-0">
+                <div className="space-y-4 sm:space-y-6 max-w-5xl mx-auto">
+                  <div className={`p-4 sm:p-8 rounded-2xl sm:rounded-3xl ${isDark ? 'liquid-glass' : 'liquid-glass-light'}`}>
+                    <h3 className={`font-serif text-base sm:text-lg font-medium mb-2.5 flex items-center space-x-2 ${isDark ? 'text-[#F5EFF1]' : 'text-[#30282C]'}`}>
+                      <Database className="w-4 h-4 text-[#895C68] shrink-0" />
                       <span>Persistence & Data Flow</span>
                     </h3>
-                    <div className={`text-xs leading-relaxed mb-4 ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
+                    <div className={`text-[13px] sm:text-xs leading-[1.65] mb-4 ${isDark ? 'text-[#C8BFC3]' : 'text-[#71666B]'}`}>
                       {analysis.databaseInfo?.dataFlowSummary}
                     </div>
 
                     {analysis.databaseInfo?.mermaidErDiagram && (
-                      <div className="my-5">
+                      <div className="my-4 sm:my-5">
                         <MermaidChart
                           chart={analysis.databaseInfo.mermaidErDiagram}
                           title="Entity Models Relationship"
@@ -1694,17 +2259,18 @@ export function App() {
                       </div>
                     )}
 
-                    <div className={`text-xs font-semibold mb-2.5 ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                      Discovered Models & Tables:
+                    <div className={`text-xs font-semibold mb-2.5 ${isDark ? 'text-[#F5EFF1]' : 'text-[#30282C]'}`}>
+                      Discovered Models & Tables ({analysis.databaseInfo?.detectedModels?.length || 0}):
                     </div>
                     <div className="flex flex-wrap gap-2">
                       {(analysis.databaseInfo?.detectedModels || []).map((m: string, idx: number) => (
-                        <span key={idx} className={`px-3 py-1.5 rounded-full text-xs font-mono border ${
+                        <span key={idx} className={`px-3 py-1.5 rounded-full text-xs font-mono border flex items-center space-x-1.5 ${
                           isDark
-                            ? 'bg-emerald-400/10 text-emerald-300 border-emerald-400/25'
-                            : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            ? 'bg-[#895C68]/20 text-[#DFBAC4] border-[#A77D87]/30'
+                            : 'bg-[#F6EEF0] text-[#895C68] border-[#E9E1E4]'
                         }`}>
-                          {m}
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#895C68] shrink-0" />
+                          <span className="break-all">{m}</span>
                         </span>
                       ))}
                     </div>
@@ -1714,27 +2280,59 @@ export function App() {
             )}
 
             {/* ------------------------------------------------------------------- */}
-            {/* TAB 4: REPOSITORY FILES EXPLORER TAB                                */}
+            {/* TAB 4: REPOSITORY FILES EXPLORER TAB (MOBILE PANE SWITCH + SPLIT)   */}
             {/* ------------------------------------------------------------------- */}
             {activeTab === 'explorer' && (
-              <div className="flex-1 p-4 sm:p-6 overflow-hidden">
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-4 h-[calc(100vh-140px)] max-w-6xl mx-auto">
+              <div className="flex-1 p-3 sm:p-6 pb-24 md:pb-6 overflow-hidden flex flex-col min-w-0">
+                {/* Mobile Tree / Code Switcher */}
+                <div className="md:hidden mb-3 flex items-center justify-center shrink-0">
+                  <div className={`p-1 rounded-full border grid grid-cols-2 w-full max-w-xs ${
+                    isDark ? 'bg-black/35 border-white/10' : 'bg-[#F0ECEE]/85 border-[#E9E1E4]'
+                  }`}>
+                    <button
+                      onClick={() => setMobileExplorerPane('tree')}
+                      className={`py-1.5 px-3 rounded-full text-xs font-medium transition min-h-[36px] ${
+                        mobileExplorerPane === 'tree'
+                          ? isDark ? 'liquid-glass-active-tab' : 'liquid-glass-light-active-tab'
+                          : isDark ? 'text-[#A89EA3]' : 'text-[#71666B]'
+                      }`}
+                    >
+                      Files ({analysis.totalFiles})
+                    </button>
+                    <button
+                      onClick={() => setMobileExplorerPane('code')}
+                      className={`py-1.5 px-3 rounded-full text-xs font-medium transition min-h-[36px] truncate ${
+                        mobileExplorerPane === 'code'
+                          ? isDark ? 'liquid-glass-active-tab' : 'liquid-glass-light-active-tab'
+                          : isDark ? 'text-[#A89EA3]' : 'text-[#71666B]'
+                      }`}
+                    >
+                      {selectedFileNode?.name || 'Code Viewer'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-4 h-[calc(100dvh-204px)] md:h-[calc(100dvh-132px)] max-w-6xl mx-auto w-full min-w-0">
                   {/* File Tree Left Glass Pane */}
-                  <div className={`md:col-span-5 p-4 rounded-3xl flex flex-col overflow-hidden ${
+                  <div className={`${
+                    mobileExplorerPane === 'tree' ? 'flex' : 'hidden md:flex'
+                  } md:col-span-5 p-3.5 sm:p-4 rounded-2xl sm:rounded-3xl flex-col overflow-hidden min-w-0 ${
                     isDark ? 'liquid-glass' : 'liquid-glass-light'
                   }`}>
                     <div className="flex items-center justify-between mb-3 shrink-0">
-                      <div className={`text-xs font-semibold uppercase tracking-wider font-mono ${
-                        isDark ? 'text-slate-400' : 'text-slate-500'
-                      }`}>
+                      <div className="text-xs font-semibold uppercase tracking-wider font-mono text-[#71666B]">
                         File Tree ({analysis.totalFiles} files)
                       </div>
-                      <span className="text-[10px] font-mono text-emerald-400 font-semibold px-2.5 py-0.5 rounded-full bg-emerald-400/15 border border-emerald-400/20">
+                      <span className={`text-[10px] font-mono font-semibold px-2.5 py-0.5 rounded-full border ${
+                        isDark
+                          ? 'bg-[#895C68]/20 text-[#DFBAC4] border-[#A77D87]/30'
+                          : 'bg-[#F6EEF0] text-[#895C68] border-[#E9E1E4]'
+                      }`}>
                         {analysis.branch || 'main'}
                       </span>
                     </div>
 
-                    <div className="flex-1 overflow-y-auto space-y-0.5 pr-1">
+                    <div className="flex-1 overflow-y-auto touch-scroll space-y-0.5 pr-1">
                       {(analysis.fileTree || []).map((node: any, idx: number) => (
                         <FileTreeItem
                           key={idx}
@@ -1748,35 +2346,46 @@ export function App() {
                   </div>
 
                   {/* Code Viewer Right Glass Pane */}
-                  <div className={`md:col-span-7 p-5 rounded-3xl flex flex-col overflow-hidden ${
+                  <div className={`${
+                    mobileExplorerPane === 'code' ? 'flex' : 'hidden md:flex'
+                  } md:col-span-7 p-3.5 sm:p-5 rounded-2xl sm:rounded-3xl flex-col overflow-hidden min-w-0 ${
                     isDark ? 'liquid-glass' : 'liquid-glass-light'
                   }`}>
                     {selectedFileNode ? (
                       <>
-                        <div className={`flex items-center justify-between pb-3.5 mb-3.5 border-b shrink-0 ${
-                          isDark ? 'border-white/10' : 'border-black/10'
+                        <div className={`flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b shrink-0 ${
+                          isDark ? 'border-white/10' : 'border-[#E9E1E4]'
                         }`}>
-                          <div className="flex items-center space-x-2 truncate mr-2">
+                          <div className="flex items-center space-x-2 min-w-0 flex-1">
+                            <button
+                              onClick={() => setMobileExplorerPane('tree')}
+                              className={`md:hidden p-1.5 rounded-lg shrink-0 ${
+                                isDark ? 'hover:bg-white/10 text-[#C8BFC3]' : 'hover:bg-[#F3ECEF] text-[#71666B]'
+                              }`}
+                              aria-label="Back to File Tree"
+                            >
+                              <ArrowLeft className="w-4 h-4" />
+                            </button>
                             {selectedFileNode.type === 'DIRECTORY' ? (
-                              <Folder className="w-4 h-4 text-amber-400 shrink-0" />
+                              <Folder className="w-4 h-4 text-[#A77D87] shrink-0" />
                             ) : (
-                              <FileCode className="w-4 h-4 text-emerald-400 shrink-0" />
+                              <FileCode className={`w-4 h-4 shrink-0 ${isDark ? 'text-[#C49AA6]' : 'text-[#71666B]'}`} />
                             )}
-                            <span className={`font-mono text-xs font-semibold truncate ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                            <span className={`font-mono text-xs font-semibold truncate min-w-0 ${isDark ? 'text-[#F5EFF1]' : 'text-[#30282C]'}`}>
                               {selectedFileNode.path}
                             </span>
                           </div>
 
-                          <div className="flex items-center space-x-2 shrink-0">
+                          <div className="flex items-center space-x-1.5 sm:space-x-2 shrink-0">
                             {selectedFileNode.language && (
-                              <span className={`text-[10px] font-mono px-2.5 py-0.5 rounded-full ${
-                                isDark ? 'bg-white/10 text-slate-300' : 'bg-black/5 text-slate-700'
+                              <span className={`hidden sm:inline-block text-[10px] font-mono px-2.5 py-0.5 rounded-full border ${
+                                isDark ? 'bg-white/10 border-white/10 text-[#C8BFC3]' : 'bg-[#F0ECEE] border-[#E9E1E4] text-[#71666B]'
                               }`}>
                                 {selectedFileNode.language}
                               </span>
                             )}
                             {selectedFileNode.sizeBytes > 0 && (
-                              <span className="text-[10px] font-mono text-slate-400">
+                              <span className="text-[10px] font-mono text-[#998D92]">
                                 {formatBytes(selectedFileNode.sizeBytes)}
                               </span>
                             )}
@@ -1786,29 +2395,31 @@ export function App() {
                                   setActiveTab('chat');
                                   askQuestion(`Explain the functions, architectural role, and implementation logic of ${selectedFileNode.path}`);
                                 }}
-                                className={`px-3 py-1 rounded-full text-[11px] font-mono flex items-center space-x-1.5 border transition-all duration-200 font-medium active:scale-95 ${
+                                className={`px-3 py-1.5 sm:py-1 rounded-full text-[11px] font-mono flex items-center space-x-1.5 border transition-all duration-200 font-medium active:scale-95 min-h-[34px] sm:min-h-0 ${
                                   isDark
-                                    ? 'border-emerald-400/30 bg-emerald-400/10 text-emerald-300 hover:bg-emerald-400/20 shadow-[0_0_12px_rgba(52,211,153,0.15)]'
-                                    : 'border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                                    ? 'border-[#A77D87]/35 bg-[#895C68]/20 text-[#DFBAC4] hover:bg-[#895C68]/30'
+                                    : 'border-[#E9E1E4] bg-[#F6EEF0] text-[#895C68] hover:bg-[#F0E6E9]'
                                 }`}
                                 title={`Ask Gitly AI to explain ${selectedFileNode.path}`}
                               >
-                                <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+                                <Sparkles className="w-3.5 h-3.5 text-[#895C68]" />
                                 <span>Ask AI</span>
                               </button>
                             )}
                             {selectedFileContent !== null && (
                               <button
                                 onClick={handleCopyFileContent}
-                                className={`px-2.5 py-1 rounded-full text-[11px] font-mono flex items-center space-x-1 border transition-all duration-200 active:scale-95 ${
-                                  isDark ? 'border-white/10 hover:bg-white/10 text-slate-300' : 'border-black/10 hover:bg-black/5 text-slate-700'
+                                className={`px-2.5 py-1.5 sm:py-1 rounded-full text-[11px] font-mono flex items-center space-x-1 border transition-all duration-200 active:scale-95 min-h-[34px] sm:min-h-0 ${
+                                  isDark
+                                    ? 'border-white/10 hover:bg-white/10 text-[#C8BFC3]'
+                                    : 'border-[#E9E1E4] bg-white/80 hover:bg-[#F3ECEF] text-[#71666B] hover:text-[#30282C]'
                                 }`}
                                 title="Copy file content"
                               >
                                 {copiedFile ? (
                                   <>
-                                    <Check className="w-3.5 h-3.5 text-emerald-400" />
-                                    <span className="text-emerald-400 font-medium">Copied!</span>
+                                    <Check className="w-3.5 h-3.5 text-[#895C68]" />
+                                    <span className="text-[#895C68] font-medium">Copied</span>
                                   </>
                                 ) : (
                                   <>
@@ -1823,46 +2434,48 @@ export function App() {
 
                         {/* File Body Content */}
                         {fileLoading ? (
-                          <div className="flex-1 flex flex-col items-center justify-center space-y-2 text-xs font-mono text-slate-400">
-                            <RefreshCw className="w-5 h-5 animate-spin text-emerald-400" />
+                          <div className="flex-1 flex flex-col items-center justify-center space-y-2 text-xs font-mono text-[#71666B]">
+                            <RefreshCw className="w-5 h-5 animate-spin text-[#895C68]" />
                             <span>Loading file content from repository...</span>
                           </div>
                         ) : fileError ? (
                           <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-3 font-mono">
-                            <AlertCircle className="w-6 h-6 text-rose-400" />
-                            <div className="text-xs text-rose-400">{fileError}</div>
+                            <AlertCircle className="w-6 h-6 text-[#895C68]" />
+                            <div className={`text-xs ${isDark ? 'text-[#DFBAC4]' : 'text-[#6E3F4C]'}`}>{fileError}</div>
                             <button
                               onClick={() => handleSelectFile(selectedFileNode)}
-                              className="text-xs text-emerald-400 hover:underline flex items-center space-x-1"
+                              className="text-xs text-[#895C68] hover:underline flex items-center space-x-1"
                             >
                               <RefreshCw className="w-3.5 h-3.5" />
                               <span>Retry loading</span>
                             </button>
                           </div>
                         ) : selectedFileNode.type === 'DIRECTORY' ? (
-                          <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-2 font-mono text-slate-400">
-                            <Folder className="w-10 h-10 text-amber-400 opacity-60" />
-                            <div className="text-xs font-medium text-slate-200">{selectedFileNode.name}</div>
-                            <div className="text-[11px] text-slate-500">
+                          <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-2 font-mono text-[#71666B]">
+                            <Folder className="w-10 h-10 text-[#A77D87] opacity-70" />
+                            <div className={`text-xs font-medium ${isDark ? 'text-[#EAE2E5]' : 'text-[#30282C]'}`}>
+                              {selectedFileNode.name}
+                            </div>
+                            <div className="text-[11px] text-[#998D92]">
                               Directory contains {selectedFileNode.children?.length || 0} items. Select any file from the tree to view its source code.
                             </div>
                           </div>
                         ) : selectedFileContent !== null ? (
-                          <div className={`flex-1 overflow-auto p-4 rounded-2xl font-mono text-xs leading-relaxed border ${
+                          <div className={`flex-1 overflow-auto touch-scroll p-3.5 sm:p-4 rounded-2xl font-mono text-[11.5px] sm:text-xs leading-relaxed border ${
                             isDark
-                              ? 'bg-black/40 border-white/5 text-slate-200 selection:bg-emerald-500/30'
-                              : 'bg-slate-900 border-slate-700 text-slate-100 selection:bg-emerald-500/40'
+                              ? 'bg-[#120F11]/90 border-white/5 text-[#EAE2E5] selection:bg-[#895C68]/30'
+                              : 'bg-[#F7F5F5]/85 border-[#E9E1E4] text-[#30282C] selection:bg-[#895C68]/20'
                           }`}>
                             <pre className="whitespace-pre">{selectedFileContent}</pre>
                           </div>
                         ) : (
-                          <div className="flex-1 flex items-center justify-center text-xs text-slate-500 font-mono">
+                          <div className="flex-1 flex items-center justify-center text-xs text-[#998D92] font-mono">
                             Select a file from the tree to inspect its source code.
                           </div>
                         )}
                       </>
                     ) : (
-                      <div className="flex-1 flex items-center justify-center text-xs text-slate-500 font-mono">
+                      <div className="flex-1 flex items-center justify-center text-xs text-[#998D92] font-mono">
                         Select a file from the tree to inspect its source code.
                       </div>
                     )}
@@ -1875,11 +2488,15 @@ export function App() {
             {/* TAB 5: OVERVIEW TAB                                                 */}
             {/* ------------------------------------------------------------------- */}
             {activeTab === 'overview' && (
-              <div className="flex-1 overflow-y-auto p-4 sm:p-6">
-                <div className="space-y-6 max-w-5xl mx-auto">
-                  <div className={`p-6 sm:p-8 rounded-3xl ${isDark ? 'liquid-glass' : 'liquid-glass-light'}`}>
-                    <div className="flex items-center justify-between mb-3.5">
-                      <span className="text-xs font-mono text-emerald-400 font-semibold px-2.5 py-0.5 rounded-full bg-emerald-400/15 border border-emerald-400/25">
+              <div className="flex-1 overflow-y-auto touch-scroll p-3 sm:p-6 pb-24 md:pb-6 min-w-0">
+                <div className="space-y-4 sm:space-y-6 max-w-5xl mx-auto">
+                  <div className={`p-5 sm:p-8 rounded-2xl sm:rounded-3xl ${isDark ? 'liquid-glass' : 'liquid-glass-light'}`}>
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3.5">
+                      <span className={`text-xs font-mono font-semibold px-2.5 py-0.5 rounded-full border ${
+                        isDark
+                          ? 'bg-[#895C68]/20 text-[#DFBAC4] border-[#A77D87]/30'
+                          : 'bg-[#F6EEF0] text-[#895C68] border-[#E9E1E4]'
+                      }`}>
                         {analysis.overview?.applicationType || 'Application'}
                       </span>
                       <a
@@ -1887,56 +2504,56 @@ export function App() {
                         target="_blank"
                         rel="noreferrer"
                         className={`text-xs font-mono flex items-center space-x-1.5 transition ${
-                          isDark ? 'text-slate-400 hover:text-white' : 'text-slate-500 hover:text-slate-900'
+                          isDark ? 'text-[#A89EA3] hover:text-white' : 'text-[#71666B] hover:text-[#30282C]'
                         }`}
                       >
                         <span>GitHub</span>
                         <ExternalLink className="w-3.5 h-3.5" />
                       </a>
                     </div>
-                    <h2 className={`text-2xl font-bold mb-3 tracking-tight ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                    <h2 className={`font-serif text-xl sm:text-2xl font-normal mb-3 tracking-tight break-words ${isDark ? 'text-[#F5EFF1]' : 'text-[#30282C]'}`}>
                       {analysis.repositoryName}
                     </h2>
                     <div className="text-xs leading-relaxed mb-4">
                       <MarkdownViewer content={analysis.overview?.purpose || ''} isDark={isDark} />
                     </div>
                     {analysis.overview?.businessFunctionality && (
-                      <div className={`p-4 rounded-2xl border text-xs leading-relaxed ${
-                        isDark ? 'bg-white/[0.04] border-white/10 text-slate-300' : 'bg-white/60 border-black/5 text-slate-700'
+                      <div className={`p-4 rounded-2xl border text-[13px] sm:text-xs leading-[1.65] ${
+                        isDark ? 'bg-white/[0.04] border-white/10 text-[#C8BFC3]' : 'bg-[#F7F5F5]/80 border-[#E9E1E4] text-[#71666B]'
                       }`}>
                         {stripHtml(analysis.overview.businessFunctionality)}
                       </div>
                     )}
                   </div>
 
-                  {/* 3 Modular Apple-style Glass Cards */}
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    <div className={`p-6 rounded-3xl ${isDark ? 'liquid-glass' : 'liquid-glass-light'}`}>
-                      <div className={`text-xs font-semibold mb-3.5 flex items-center space-x-2 ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                        <Code className="w-4 h-4 text-emerald-400" />
+                  {/* 3 Modular Apple Liquid Glass Cards */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    <div className={`p-5 sm:p-6 rounded-2xl sm:rounded-3xl ${isDark ? 'liquid-glass' : 'liquid-glass-light'}`}>
+                      <div className={`text-xs font-semibold mb-3.5 flex items-center space-x-2 ${isDark ? 'text-[#F5EFF1]' : 'text-[#30282C]'}`}>
+                        <Code className="w-4 h-4 text-[#71666B]" />
                         <span>Languages</span>
                       </div>
                       <div className="space-y-2.5">
                         {Object.entries(analysis.languageDistribution || {}).map(([lang, count]: any) => (
                           <div key={lang} className="flex items-center justify-between text-xs font-mono">
-                            <span className={isDark ? 'text-slate-300' : 'text-slate-700'}>{lang}</span>
-                            <span className="text-slate-400 text-[11px]">{count} files</span>
+                            <span className={isDark ? 'text-[#D4CBD0]' : 'text-[#30282C]'}>{lang}</span>
+                            <span className="text-[#998D92] text-[11px]">{count} files</span>
                           </div>
                         ))}
                       </div>
                     </div>
 
-                    <div className={`p-6 rounded-3xl ${isDark ? 'liquid-glass' : 'liquid-glass-light'}`}>
-                      <div className={`text-xs font-semibold mb-3.5 flex items-center space-x-2 ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                        <Cpu className="w-4 h-4 text-emerald-400" />
+                    <div className={`p-5 sm:p-6 rounded-2xl sm:rounded-3xl ${isDark ? 'liquid-glass' : 'liquid-glass-light'}`}>
+                      <div className={`text-xs font-semibold mb-3.5 flex items-center space-x-2 ${isDark ? 'text-[#F5EFF1]' : 'text-[#30282C]'}`}>
+                        <Cpu className="w-4 h-4 text-[#71666B]" />
                         <span>Frameworks</span>
                       </div>
                       <div className="flex flex-wrap gap-2">
                         {(analysis.detectedFrameworks || []).map((f: string) => (
                           <span key={f} className={`px-2.5 py-1 rounded-full text-xs font-mono border ${
                             isDark
-                              ? 'bg-emerald-400/10 text-emerald-300 border-emerald-400/25'
-                              : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              ? 'bg-[#895C68]/20 text-[#DFBAC4] border-[#A77D87]/30'
+                              : 'bg-[#F6EEF0] text-[#895C68] border-[#E9E1E4]'
                           }`}>
                             {f}
                           </span>
@@ -1944,15 +2561,15 @@ export function App() {
                       </div>
                     </div>
 
-                    <div className={`p-6 rounded-3xl ${isDark ? 'liquid-glass' : 'liquid-glass-light'}`}>
-                      <div className={`text-xs font-semibold mb-3.5 flex items-center space-x-2 ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                        <Database className="w-4 h-4 text-emerald-400" />
+                    <div className={`p-5 sm:p-6 rounded-2xl sm:rounded-3xl sm:col-span-2 lg:col-span-1 ${isDark ? 'liquid-glass' : 'liquid-glass-light'}`}>
+                      <div className={`text-xs font-semibold mb-3.5 flex items-center space-x-2 ${isDark ? 'text-[#F5EFF1]' : 'text-[#30282C]'}`}>
+                        <Database className="w-4 h-4 text-[#71666B]" />
                         <span>Database & Models</span>
                       </div>
-                      <div className={`text-xs font-mono ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+                      <div className={`text-xs font-mono ${isDark ? 'text-[#D4CBD0]' : 'text-[#30282C]'}`}>
                         {analysis.databaseInfo?.databaseTechnology || 'Standard Persistence'}
                       </div>
-                      <div className="text-[11px] text-slate-500 mt-2">
+                      <div className="text-[11px] text-[#998D92] mt-2">
                         {analysis.databaseInfo?.detectedModels?.length || 0} models detected
                       </div>
                     </div>
@@ -1961,6 +2578,43 @@ export function App() {
               </div>
             )}
           </div>
+
+          {/* =================================================================== */}
+          {/* MOBILE FLOATING BOTTOM GLASS NAVIGATION BAR (< md, hides on focus)  */}
+          {/* =================================================================== */}
+          {!inputFocused && (
+            <nav
+              className="fixed bottom-2.5 inset-x-2.5 z-30 md:hidden safe-pb pointer-events-none"
+              aria-label="Mobile Navigation"
+            >
+              <div className={`pointer-events-auto rounded-[22px] p-1 grid grid-cols-5 gap-0.5 ${
+                isDark ? 'liquid-glass-pill' : 'liquid-glass-light-pill'
+              }`}>
+                {navTabs.map(tab => {
+                  const Icon = tab.icon;
+                  const isActive = activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      onClick={() => setActiveTab(tab.id as any)}
+                      className={`flex flex-col items-center justify-center py-1.5 px-1 rounded-[18px] text-[10px] font-medium transition-all duration-200 min-h-[46px] active:scale-95 ${
+                        isActive
+                          ? isDark
+                            ? 'liquid-glass-active-tab'
+                            : 'liquid-glass-light-active-tab'
+                          : isDark
+                          ? 'text-[#A89EA3]'
+                          : 'text-[#71666B]'
+                      }`}
+                    >
+                      <Icon className={`w-4 h-4 mb-0.5 ${isActive ? 'text-white' : isDark ? 'text-[#998D92]' : 'text-[#71666B]'}`} />
+                      <span className="truncate max-w-full">{tab.shortLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </nav>
+          )}
         </div>
       )}
     </div>
