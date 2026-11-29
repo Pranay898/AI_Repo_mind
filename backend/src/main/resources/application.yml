@@ -7,7 +7,7 @@ spring:
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/gitly}
     username: ${SPRING_DATASOURCE_USERNAME:gitly}
-    password: ${SPRING_DATASOURCE_PASSWORD:gitlypassword}
+    password: ${SPRING_DATASOURCE_PASSWORD:}
     driver-class-name: org.postgresql.Driver
   jackson:
     time-zone: Asia/Kolkata
