@@ -452,7 +452,7 @@ public class RepositoryUnderstandingService {
                 + "2. Reference actual file names, function names, classes, and logic from this repository.\n"
                 + "3. When describing how something works, break down the step-by-step execution flow with clear explanations.\n"
                 + "4. Use GitHub-Flavored Markdown: clean code blocks with syntax highlighting, bullet points, and bold text.\n"
-                + "5. DIAGRAM GENERATION: Whenever the user asks for a diagram, flow, architecture, sequence, or visualization, provide a valid Mermaid diagram inside a ```mermaid\n...\n``` code block using standard flowchart TB/LR, sequenceDiagram, or erDiagram syntax so the user's interface can render it interactively.\n"
+                + "5. DIAGRAM GENERATION: Whenever the user asks for a diagram, flow, architecture, sequence, or visualization, provide a valid Mermaid diagram inside a ```mermaid\n...\n``` code block using standard flowchart TB/LR, sequenceDiagram, or erDiagram syntax. STRICT MERMAID RULES: (a) Every subgraph MUST have a single-word alphanumeric ID and bracketed quoted title, e.g. `subgraph DomainModel [\"Domain Model\"]`, and any edge referencing that subgraph MUST use `DomainModel` (NEVER write `Controllers -.-> Domain Model` with a space). (b) Wrap all node labels containing slashes, parentheses, commas, colons, or `<br/>` in double quotes inside shape brackets, e.g. `Controllers[\"Spring MVC Controllers<br/>OwnerController, PetController\"]` or `DB[(\"PostgreSQL DB\")]`. (c) Never use Mermaid reserved keywords (`end`, `subgraph`, `graph`, `class`, `style`, `default`) as node IDs. (d) In `erDiagram`, quote multi-word relationship labels (`: \"has many\"`) and use single-token attribute types (`string`, `int`, `uuid`, `Instant`, `List~String~`).\n"
                 + "6. If the question asks about a feature or file not in this repository, explain what exists instead in this repository.\n"
                 + "7. Do not include raw HTML or weird punctuation formatting.";
 
@@ -471,6 +471,7 @@ public class RepositoryUnderstandingService {
         if (aiAnswer != null && !aiAnswer.isBlank()) {
             engineModel = "Google Gemini AI (Live)";
             agentThoughts.add("Generated live conversational response via Google Gemini AI model.");
+            aiAnswer = sanitizeMermaidBlocksInMarkdown(aiAnswer);
         } else {
             engineModel = "Gitly AI Reasoning Engine";
             agentThoughts.add("Synthesized code-backed answer from repository source files and AST models.");
@@ -1652,13 +1653,24 @@ public class RepositoryUnderstandingService {
         // Ensure connected flow if repo uses implicit/framework wiring (e.g., Spring DI or folder routing)
         if (addedEdges.size() <= 3) {
             if (!entryComponents.isEmpty() && !viewComponents.isEmpty()) {
-                addedEdges.add("    " + nodeIdsByFile.get(entryComponents.get(0).getFilePath()) + " --> " + nodeIdsByFile.get(viewComponents.get(0).getFilePath()));
+                String e0 = nodeIdsByFile.get(entryComponents.get(0).getFilePath());
+                String v0 = nodeIdsByFile.get(viewComponents.get(0).getFilePath());
+                if (e0 != null && v0 != null) {
+                    addedEdges.add("    " + e0 + " --> " + v0);
+                }
             }
             if (!entryComponents.isEmpty() && !coreLogicComponents.isEmpty()) {
-                addedEdges.add("    " + nodeIdsByFile.get(entryComponents.get(0).getFilePath()) + " --> " + nodeIdsByFile.get(coreLogicComponents.get(0).getFilePath()));
+                String e0 = nodeIdsByFile.get(entryComponents.get(0).getFilePath());
+                String c0 = nodeIdsByFile.get(coreLogicComponents.get(0).getFilePath());
+                if (e0 != null && c0 != null) {
+                    addedEdges.add("    " + e0 + " --> " + c0);
+                }
             }
             if (!coreLogicComponents.isEmpty()) {
-                addedEdges.add("    " + nodeIdsByFile.get(coreLogicComponents.get(0).getFilePath()) + " --> " + dbNodeId);
+                String c0 = nodeIdsByFile.get(coreLogicComponents.get(0).getFilePath());
+                if (c0 != null) {
+                    addedEdges.add("    " + c0 + " --> " + dbNodeId);
+                }
             }
         }
 
@@ -1666,14 +1678,14 @@ public class RepositoryUnderstandingService {
             sb.append(edge).append("\n");
         }
 
-        // GitDiagram color styling
-        sb.append("\n    classDef clientFill fill:#0f172a,stroke:#38bdf8,stroke-width:2px,color:#e0f2fe;\n");
-        sb.append("    classDef entryFill fill:#1e1b4b,stroke:#818cf8,stroke-width:2px,color:#e0e7ff;\n");
-        sb.append("    classDef viewFill fill:#042f2e,stroke:#2dd4bf,stroke-width:2px,color:#ccfbf1;\n");
-        sb.append("    classDef coreFill fill:#064e3b,stroke:#34d399,stroke-width:2px,color:#d1fae5;\n");
-        sb.append("    classDef dataFill fill:#451a03,stroke:#fbbf24,stroke-width:2px,color:#fef3c7;\n");
-        sb.append("    classDef dbFill fill:#3b0764,stroke:#c084fc,stroke-width:2px,color:#f3e8ff;\n");
-        sb.append("    classDef aiFill fill:#4c0519,stroke:#fb7185,stroke-width:2px,color:#ffe4e6;\n");
+        // Soft Burgundy architecture node styling
+        sb.append("\n    classDef clientFill fill:#F0E6E9,stroke:#895C68,stroke-width:1.5px,color:#30282C;\n");
+        sb.append("    classDef entryFill fill:#FFFFFF,stroke:#895C68,stroke-width:1.5px,color:#30282C;\n");
+        sb.append("    classDef viewFill fill:#F6EEF0,stroke:#A77D87,stroke-width:1.5px,color:#30282C;\n");
+        sb.append("    classDef coreFill fill:#FFFFFF,stroke:#A77D87,stroke-width:1.5px,color:#30282C;\n");
+        sb.append("    classDef dataFill fill:#F7F5F5,stroke:#CFC2C6,stroke-width:1.5px,color:#30282C;\n");
+        sb.append("    classDef dbFill fill:#F0E6E9,stroke:#895C68,stroke-width:1.5px,color:#30282C;\n");
+        sb.append("    classDef aiFill fill:#F6EEF0,stroke:#895C68,stroke-width:1.5px,color:#30282C;\n");
 
         return ArchitectureData.builder()
                 .mermaidDiagram(sb.toString())
@@ -1686,7 +1698,86 @@ public class RepositoryUnderstandingService {
 
     private String sanitizeMermaidLabel(String raw) {
         if (raw == null) return "Module";
-        return raw.replace("&", "and").replaceAll("[\"\\[\\](){}<>;:|]", "").trim();
+        String cleaned = raw
+                .replace("&", "and")
+                .replaceAll("[\\r\\n]+", " ")
+                .replaceAll("[\"\\[\\](){}<>;:|#`\\\\]", "")
+                .replaceAll("\\s+", " ")
+                .trim();
+        return cleaned.isEmpty() ? "Module" : cleaned;
+    }
+
+    private String sanitizeMermaidBlocksInMarkdown(String markdown) {
+        if (markdown == null || !markdown.contains("```mermaid")) return markdown;
+        Pattern p = Pattern.compile("```mermaid\\s*([\\s\\S]*?)```");
+        Matcher m = p.matcher(markdown);
+        StringBuilder out = new StringBuilder();
+        while (m.find()) {
+            String fixed = sanitizeGeneratedMermaid(m.group(1));
+            m.appendReplacement(out, Matcher.quoteReplacement("```mermaid\n" + fixed + "\n```"));
+        }
+        m.appendTail(out);
+        return out.toString();
+    }
+
+    private String sanitizeGeneratedMermaid(String raw) {
+        if (raw == null || raw.isBlank()) return "";
+        String code = raw.trim()
+                .replaceAll("(?i)^```(?:mermaid)?\\s*", "")
+                .replaceAll("\\s*```$", "")
+                .trim();
+        String[] lines = code.split("\\r?\\n");
+        if (lines.length == 0) return code;
+        String first = lines[0].trim();
+
+        if (first.matches("(?i)^(flowchart|graph)\\b.*")) {
+            Map<String, String> subgraphIds = new LinkedHashMap<>();
+            List<String> pass1 = new ArrayList<>();
+            for (int i = 0; i < lines.length; i++) {
+                String line = lines[i];
+                String trimmed = line.trim();
+                if (i == 0) {
+                    if (trimmed.equalsIgnoreCase("flowchart") || trimmed.equalsIgnoreCase("graph")) {
+                        pass1.add("flowchart TB");
+                    } else {
+                        pass1.add(trimmed);
+                    }
+                    continue;
+                }
+                if (trimmed.matches("(?i)^subgraph\\s+.+") && !trimmed.matches("(?i)^subgraph\\s+[a-zA-Z_][a-zA-Z0-9_-]*\\s*\\[.*\\]$")) {
+                    String indent = line.substring(0, line.indexOf(trimmed.charAt(0)));
+                    String title = trimmed.replaceFirst("(?i)^subgraph\\s+", "").replaceAll("^\"+|\"+$", "").trim();
+                    if (!title.matches("^[a-zA-Z_][a-zA-Z0-9_]*$")) {
+                        String safeId = title.replaceAll("[^a-zA-Z0-9_]+", "_").replaceAll("^_+|_+$", "");
+                        if (safeId.isEmpty() || !Character.isLetter(safeId.charAt(0))) {
+                            safeId = "SG_" + (safeId.isEmpty() ? i : safeId);
+                        }
+                        subgraphIds.put(title, safeId);
+                        pass1.add(indent + "subgraph " + safeId + " [\"" + sanitizeMermaidLabel(title) + "\"]");
+                        continue;
+                    }
+                }
+                pass1.add(line);
+            }
+            List<Map.Entry<String, String>> sortedSg = new ArrayList<>(subgraphIds.entrySet());
+            sortedSg.sort((a, b) -> Integer.compare(b.getKey().length(), a.getKey().length()));
+
+            List<String> pass2 = new ArrayList<>();
+            for (int i = 0; i < pass1.size(); i++) {
+                String line = pass1.get(i);
+                String trimmed = line.trim();
+                if (i > 0 && !trimmed.startsWith("subgraph ") && (trimmed.contains("-->") || trimmed.contains("-.->") || trimmed.contains("==>") || trimmed.contains("---"))) {
+                    for (Map.Entry<String, String> sg : sortedSg) {
+                        String q = Pattern.quote(sg.getKey());
+                        line = line.replaceAll("((?:-->|-\\.->|==>|---)(?:\\s*\\|[^|]*\\|)?\\s*)\"?" + q + "\"?(?=\\s*$)", "$1" + sg.getValue());
+                        line = line.replaceAll("(^\\s*)\"?" + q + "\"?(?=\\s*(?:-->|-\\.->|==>|---))", "$1" + sg.getValue());
+                    }
+                }
+                pass2.add(line);
+            }
+            return String.join("\n", pass2);
+        }
+        return code;
     }
 
     private DatabaseInfo buildDatabaseInfo(
@@ -1759,7 +1850,7 @@ public class RepositoryUnderstandingService {
         sb.append("1. Inspect the codebase and dependencies to determine the exact database or persistence technology used. If NO database or persistence layer is configured (e.g. CLI tool, frontend-only, or in-memory application), specify 'Stateless / In-Memory State'. Only report a database if the code or dependencies genuinely connect to or configure one.\n");
         sb.append("2. Write a factual, concise 2-3 sentence 'dataFlowSummary' explaining how data and state are managed.\n");
         sb.append("3. Provide 'detectedModels': array of real domain models, entities, or collections found in the code (empty array [] if none).\n");
-        sb.append("4. Provide 'mermaidErDiagram': valid Mermaid syntax (starting with 'erDiagram' or 'flowchart LR') illustrating the data persistence or flow.\n\n");
+        sb.append("4. Provide 'mermaidErDiagram': valid Mermaid syntax (starting with 'erDiagram' or 'flowchart LR') illustrating the data persistence or flow. In 'erDiagram', quote multi-word relationship labels (e.g. `Owner ||--o{ Pet : \"has many\"`) and use single-token attribute types without spaces or angle brackets (e.g. `string`, `int`, `uuid`, `Instant`, `List~String~`). In 'flowchart LR', quote node labels inside brackets (`DB[(\"PostgreSQL\")]`) and use single-token subgraph IDs.\n\n");
         sb.append("OUTPUT REQUIREMENT: Respond ONLY with valid JSON (no markdown fences, no extra commentary):\n");
         sb.append("{\n");
         sb.append("  \"databaseTechnology\": \"string\",\n");
@@ -1798,7 +1889,7 @@ public class RepositoryUnderstandingService {
                 models = fallbackModels;
             }
 
-            String mermaid = root.has("mermaidErDiagram") ? root.get("mermaidErDiagram").asText().trim() : "";
+            String mermaid = root.has("mermaidErDiagram") ? sanitizeGeneratedMermaid(root.get("mermaidErDiagram").asText()) : "";
             if (mermaid.isBlank()) {
                 mermaid = "flowchart LR\n    Client[\"Client Request\"] --> App[\"" + sanitizeMermaidLabel(fullName) + "\"]\n    App --> State[\"Runtime State\"]\n";
             }

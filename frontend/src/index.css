@@ -3,20 +3,271 @@
 @tailwind utilities;
 
 @layer base {
-  body {
-    margin: 0;
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Inter', Roboto, Helvetica, Arial, sans-serif;
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
-    overflow-x: hidden;
+  :root {
+    --font-serif: 'Lora', Charter, Georgia, serif;
+    --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+    /* Soft Burgundy Design Tokens */
+    --bg-primary: #F7F5F5;
+    --bg-secondary: #F0ECEE;
+    --surface-main: #FFFFFF;
+    --accent-primary: #895C68;
+    --accent-secondary: #A77D87;
+    --text-primary: #30282C;
+    --text-secondary: #71666B;
+    --text-muted: #998D92;
+    --border-subtle: #E9E1E4;
+    --bg-hover: #F3ECEF;
+    --bg-selected: #F0E6E9;
+    --surface-accent: #F6EEF0;
   }
 
-  code, pre, kbd {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
+  html, body {
+    margin: 0;
+    font-family: var(--font-sans);
+    background-color: var(--bg-primary);
+    color: var(--text-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    overflow-x: clip;
+    letter-spacing: -0.011em;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .font-serif {
+    font-family: var(--font-serif);
+    letter-spacing: -0.018em;
+  }
+
+  code, pre, kbd, .font-mono {
+    font-family: var(--font-mono);
+    letter-spacing: normal;
   }
 }
 
-/* Minimal, professional developer scrollbars */
+/* ========================================================================= */
+/* APPLE LIQUID GLASS MATERIAL SYSTEM — SOFT BURGUNDY LIGHT MODE (PRIMARY)   */
+/* ========================================================================= */
+
+/* Level 1: Ultra-Thin Translucent Glass (Quick chips, nested sub-surfaces) */
+.liquid-glass-light-ultra-thin {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.76) 0%, rgba(246, 238, 240, 0.48) 100%);
+  backdrop-filter: blur(20px) saturate(175%);
+  -webkit-backdrop-filter: blur(20px) saturate(175%);
+  border: 1px solid #E9E1E4;
+  box-shadow:
+    0 4px 14px -4px rgba(48, 40, 44, 0.04),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.92);
+}
+
+/* Level 2: Regular Liquid Glass Surface (Cards, Explorer Panes, Panels) */
+.liquid-glass-light {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.88) 0%, rgba(255, 255, 255, 0.74) 100%);
+  backdrop-filter: blur(32px) saturate(190%);
+  -webkit-backdrop-filter: blur(32px) saturate(190%);
+  border: 1px solid #E9E1E4;
+  box-shadow:
+    0 16px 36px -12px rgba(48, 40, 44, 0.06),
+    0 3px 10px -2px rgba(48, 40, 44, 0.025),
+    inset 0 1px 1px 0 rgba(255, 255, 255, 0.98);
+}
+
+/* Level 3: Floating Island / Navigation & Input Pill */
+.liquid-glass-light-pill {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.91) 0%, rgba(255, 255, 255, 0.79) 100%);
+  backdrop-filter: blur(38px) saturate(200%);
+  -webkit-backdrop-filter: blur(38px) saturate(200%);
+  border: 1px solid #E9E1E4;
+  box-shadow:
+    0 12px 32px -6px rgba(48, 40, 44, 0.08),
+    0 2px 8px -2px rgba(48, 40, 44, 0.03),
+    inset 0 1px 1px 0 rgba(255, 255, 255, 1);
+}
+
+.liquid-glass-light-pill:focus-within {
+  border-color: #A77D87;
+  box-shadow:
+    0 14px 36px -6px rgba(137, 92, 104, 0.11),
+    0 0 0 3px rgba(137, 92, 104, 0.09),
+    inset 0 1px 1px 0 rgba(255, 255, 255, 1);
+}
+
+/* Level 4: Active Segmented Tab Pill (Soft Burgundy) */
+.liquid-glass-light-active-tab {
+  background: linear-gradient(180deg, #936571 0%, #895C68 100%);
+  border: 1px solid rgba(137, 92, 104, 0.92);
+  box-shadow:
+    0 4px 12px -2px rgba(137, 92, 104, 0.28),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.26);
+  color: #FFFFFF;
+}
+
+/* Level 5: User Message Bubble (Soft Burgundy Tinted Glass) */
+.liquid-glass-light-user-bubble {
+  background: linear-gradient(140deg, rgba(240, 230, 233, 0.90) 0%, rgba(246, 238, 240, 0.78) 100%);
+  backdrop-filter: blur(26px) saturate(180%);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  border: 1px solid #E9E1E4;
+  box-shadow:
+    0 6px 20px -6px rgba(48, 40, 44, 0.06),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.92);
+  color: #30282C;
+}
+
+/* Interactive Light Glass Card */
+.liquid-glass-light-interactive {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.86) 0%, rgba(255, 255, 255, 0.72) 100%);
+  backdrop-filter: blur(28px) saturate(185%);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
+  border: 1px solid #E9E1E4;
+  box-shadow:
+    0 10px 26px -8px rgba(48, 40, 44, 0.05),
+    inset 0 1px 1px 0 rgba(255, 255, 255, 0.96);
+  transition: all 0.26s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.liquid-glass-light-interactive:hover {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.96) 0%, rgba(243, 236, 239, 0.86) 100%);
+  border-color: #DDD1D6;
+  box-shadow:
+    0 16px 36px -10px rgba(48, 40, 44, 0.09),
+    inset 0 1px 1px 0 rgba(255, 255, 255, 1);
+  transform: translateY(-1.5px);
+}
+
+.liquid-glass-light-interactive:active {
+  transform: scale(0.985);
+}
+
+/* Primary Soft Burgundy Action Button */
+.burgundy-glass-btn {
+  background: linear-gradient(180deg, #946672 0%, #895C68 100%);
+  color: #FFFFFF;
+  border: 1px solid rgba(120, 78, 89, 0.65);
+  box-shadow:
+    0 4px 14px -3px rgba(137, 92, 104, 0.34),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.28);
+  transition: all 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.burgundy-glass-btn:hover {
+  background: linear-gradient(180deg, #895C68 0%, #784E59 100%);
+  box-shadow:
+    0 6px 18px -3px rgba(137, 92, 104, 0.42),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.32);
+}
+
+.burgundy-glass-btn:active {
+  transform: scale(0.96);
+}
+
+/* ========================================================================= */
+/* APPLE LIQUID GLASS — DARK MODE (HARMONIZED SOFT BURGUNDY)                 */
+/* ========================================================================= */
+
+.liquid-glass-ultra-thin {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.045) 0%, rgba(255, 255, 255, 0.015) 100%);
+  backdrop-filter: blur(20px) saturate(170%);
+  -webkit-backdrop-filter: blur(20px) saturate(170%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow:
+    0 4px 16px -2px rgba(0, 0, 0, 0.28),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.13);
+}
+
+.liquid-glass {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0.025) 100%);
+  backdrop-filter: blur(32px) saturate(185%);
+  -webkit-backdrop-filter: blur(32px) saturate(185%);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow:
+    0 16px 40px -10px rgba(0, 0, 0, 0.48),
+    0 4px 12px 0 rgba(0, 0, 0, 0.20),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.18),
+    inset 0 -1px 0 0 rgba(0, 0, 0, 0.15);
+}
+
+.liquid-glass-pill {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.095) 0%, rgba(255, 255, 255, 0.035) 100%);
+  backdrop-filter: blur(36px) saturate(195%);
+  -webkit-backdrop-filter: blur(36px) saturate(195%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 12px 36px -4px rgba(0, 0, 0, 0.50),
+    0 4px 14px 0 rgba(0, 0, 0, 0.22),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.24),
+    inset 0 -1px 0 0 rgba(0, 0, 0, 0.18);
+}
+
+.liquid-glass-pill:focus-within {
+  border-color: rgba(167, 125, 135, 0.55);
+  box-shadow:
+    0 12px 36px -4px rgba(0, 0, 0, 0.52),
+    0 0 0 3px rgba(137, 92, 104, 0.22),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.26);
+}
+
+.liquid-glass-active-tab {
+  background: linear-gradient(180deg, #986A76 0%, #895C68 100%);
+  border: 1px solid rgba(196, 154, 166, 0.35);
+  box-shadow:
+    0 4px 14px 0 rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.28);
+  color: #FFFFFF;
+}
+
+.liquid-glass-user-bubble {
+  background: linear-gradient(145deg, rgba(137, 92, 104, 0.34) 0%, rgba(137, 92, 104, 0.18) 100%);
+  backdrop-filter: blur(28px) saturate(185%);
+  -webkit-backdrop-filter: blur(28px) saturate(185%);
+  border: 1px solid rgba(167, 125, 135, 0.32);
+  box-shadow:
+    0 8px 24px -4px rgba(0, 0, 0, 0.38),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.22);
+  color: #F5EFF1;
+}
+
+.liquid-glass-interactive {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.065) 0%, rgba(255, 255, 255, 0.02) 100%);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  box-shadow:
+    0 12px 32px -8px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.16);
+  transition: all 0.26s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.liquid-glass-interactive:hover {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.105) 0%, rgba(167, 125, 135, 0.07) 100%);
+  border-color: rgba(196, 154, 166, 0.28);
+  box-shadow:
+    0 18px 42px -10px rgba(0, 0, 0, 0.52),
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.24);
+  transform: translateY(-1.5px);
+}
+
+.liquid-glass-interactive:active {
+  transform: scale(0.985);
+}
+
+/* ========================================================================= */
+/* CANVAS DOT GRID                                                           */
+/* ========================================================================= */
+
+.canvas-grid-light {
+  background-image: radial-gradient(circle, rgba(153, 141, 146, 0.24) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+.canvas-grid-dark {
+  background-image: radial-gradient(circle, rgba(255, 255, 255, 0.08) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+/* Apple Smooth Scrollbar */
 ::-webkit-scrollbar {
   width: 5px;
   height: 5px;
@@ -27,10 +278,54 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.2);
+  background: rgba(153, 141, 146, 0.30);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.4);
+  background: rgba(137, 92, 104, 0.48);
+}
+
+/* ========================================================================= */
+/* MOBILE SAFE-AREA, TOUCH SCROLLING & DRAWER ANIMATIONS                     */
+/* ========================================================================= */
+
+.safe-pb {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+.safe-pt {
+  padding-top: env(safe-area-inset-top);
+}
+
+.touch-scroll {
+  -webkit-overflow-scrolling: touch;
+}
+
+@keyframes drawerSlideIn {
+  from {
+    transform: translateX(-100%);
+    opacity: 0.7;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+.animate-drawer-in {
+  animation: drawerSlideIn 0.26s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+}
+
+@keyframes fadeInBackdrop {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-backdrop-in {
+  animation: fadeInBackdrop 0.22s ease-out forwards;
 }
