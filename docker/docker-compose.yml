@@ -38,9 +38,9 @@ services:
       dockerfile: Dockerfile
     container_name: gitly-backend
     environment:
-      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/gitly
-      SPRING_DATASOURCE_USERNAME: gitly
-      SPRING_DATASOURCE_PASSWORD: gitlypassword
+      SPRING_DATASOURCE_URL: ${SPRING_DATASOURCE_URL:-jdbc:postgresql://postgres:5432/gitly}
+      SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME:-gitly}
+      SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:-}
       SPRING_JPA_HIBERNATE_DDL_AUTO: update
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash}
