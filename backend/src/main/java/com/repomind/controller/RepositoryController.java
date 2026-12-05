@@ -9,16 +9,19 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 
 @RestController
 @RequestMapping("/api/v1/repositories")
 @RequiredArgsConstructor
-@Tag(name = "RepoMind AI", description = "Multi-language GitHub repository visual understanding, workflows, and AI onboarding APIs")
+@Tag(name = "Gitly AI", description = "Repository analysis, file inspection, streaming AI Copilot, and observability APIs")
 public class RepositoryController {
 
     private final RepositoryUnderstandingService understandingService;
@@ -29,7 +32,7 @@ public class RepositoryController {
     public ResponseEntity<Map<String, Object>> health() {
         return ResponseEntity.ok(Map.of(
                 "status", "UP",
-                "service", "RepoMind AI Backend",
+                "service", "Gitly AI Backend",
                 "geminiConfigured", geminiService.isConfigured()
         ));
     }
@@ -52,7 +55,8 @@ public class RepositoryController {
     public ResponseEntity<RepositoryAnalysisResult> analyzeRepository(
             @RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
             @Valid @RequestBody AnalyzeRepoRequest request) {
-        return ResponseEntity.ok(understandingService.analyzeRepository(request.getRepositoryUrl(), request.getBranch(), sessionToken));
+        return ResponseEntity.ok(understandingService.analyzeRepository(
+                request.getRepositoryUrl(), request.getBranch(), sessionToken, request.isForceRefresh()));
     }
 
     @GetMapping
@@ -67,60 +71,12 @@ public class RepositoryController {
         return ResponseEntity.ok(understandingService.getAnalysis(repositoryId));
     }
 
-    @GetMapping("/{repositoryId}/structure")
-    @Operation(summary = "Get interactive repository folder and file tree")
-    public ResponseEntity<List<RepositoryAnalysisResult.FileNode>> getStructure(@PathVariable String repositoryId) {
-        return ResponseEntity.ok(understandingService.getAnalysis(repositoryId).getFileTree());
-    }
-
     @GetMapping("/{repositoryId}/file")
     @Operation(summary = "Get raw source code and metadata of a specific file in the repository")
     public ResponseEntity<Map<String, Object>> getFile(
             @PathVariable String repositoryId,
             @RequestParam String path) {
         return ResponseEntity.ok(understandingService.getFileContent(repositoryId, path));
-    }
-
-    @GetMapping("/{repositoryId}/overview")
-    @Operation(summary = "Get plain-English project overview and language distribution")
-    public ResponseEntity<RepositoryAnalysisResult.ProjectOverview> getOverview(@PathVariable String repositoryId) {
-        return ResponseEntity.ok(understandingService.getAnalysis(repositoryId).getOverview());
-    }
-
-    @GetMapping("/{repositoryId}/architecture")
-    @Operation(summary = "Get visual architecture Mermaid diagram and layer breakdown")
-    public ResponseEntity<RepositoryAnalysisResult.ArchitectureData> getArchitecture(@PathVariable String repositoryId) {
-        return ResponseEntity.ok(understandingService.getAnalysis(repositoryId).getArchitecture());
-    }
-
-    @GetMapping("/{repositoryId}/workflows")
-    @Operation(summary = "Get application execution workflow diagrams")
-    public ResponseEntity<List<RepositoryAnalysisResult.WorkflowDiagram>> getWorkflows(@PathVariable String repositoryId) {
-        return ResponseEntity.ok(understandingService.getAnalysis(repositoryId).getWorkflows());
-    }
-
-    @GetMapping("/{repositoryId}/components")
-    @Operation(summary = "Get discovered classes, components, hooks, services, and modules")
-    public ResponseEntity<List<RepositoryAnalysisResult.ComponentItem>> getComponents(@PathVariable String repositoryId) {
-        return ResponseEntity.ok(understandingService.getAnalysis(repositoryId).getComponents());
-    }
-
-    @GetMapping("/{repositoryId}/apis")
-    @Operation(summary = "Get discovered REST APIs, functions, views, and frontend page routes")
-    public ResponseEntity<List<RepositoryAnalysisResult.ApiEndpointItem>> getApis(@PathVariable String repositoryId) {
-        return ResponseEntity.ok(understandingService.getAnalysis(repositoryId).getApis());
-    }
-
-    @GetMapping("/{repositoryId}/dependencies")
-    @Operation(summary = "Get detected package dependencies across NPM, Maven, PyPI, etc.")
-    public ResponseEntity<List<RepositoryAnalysisResult.DependencyItem>> getDependencies(@PathVariable String repositoryId) {
-        return ResponseEntity.ok(understandingService.getAnalysis(repositoryId).getDependencies());
-    }
-
-    @GetMapping("/{repositoryId}/onboarding-guide")
-    @Operation(summary = "Get customized 5-day new joiner onboarding guide")
-    public ResponseEntity<List<RepositoryAnalysisResult.OnboardingDay>> getOnboardingGuide(@PathVariable String repositoryId) {
-        return ResponseEntity.ok(understandingService.getAnalysis(repositoryId).getOnboardingGuide());
     }
 
     @PostMapping("/{repositoryId}/chat")
@@ -130,6 +86,23 @@ public class RepositoryController {
             @RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
             @Valid @RequestBody ChatRequest request) {
         return ResponseEntity.ok(understandingService.answerChatQuestion(repositoryId, request, sessionToken));
+    }
+
+    @PostMapping(value = "/{repositoryId}/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    @Operation(summary = "Stream AI response tokens in real time via Server-Sent Events (SSE)")
+    public SseEmitter streamChat(
+            @PathVariable String repositoryId,
+            @RequestHeader(value = "X-Session-Token", required = false) String sessionToken,
+            @Valid @RequestBody ChatRequest request) {
+        SseEmitter emitter = new SseEmitter(90_000L);
+        CompletableFuture.runAsync(() -> understandingService.streamChatQuestion(repositoryId, request, sessionToken, emitter));
+        return emitter;
+    }
+
+    @GetMapping("/metrics")
+    @Operation(summary = "Get LLM observability, token usage, latency, and pgvector RAG metrics")
+    public ResponseEntity<Map<String, Object>> getMetrics() {
+        return ResponseEntity.ok(understandingService.getObservabilityMetrics());
     }
 
     @GetMapping("/{repositoryId}/chat-history")

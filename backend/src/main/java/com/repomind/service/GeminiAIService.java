@@ -15,14 +15,20 @@ import java.nio.file.Files;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.stream.Stream;
 
 @Service
 @Slf4j
 public class GeminiAIService {
 
+    private static final int MAX_FALLBACK_ATTEMPTS = 3;
+    private static final int MAX_TOOL_HOPS = 2;
+
     private volatile String apiKey;
     private final String configuredModel;
-    private final HttpClient httpClient;
+    private volatile HttpClient httpClient;
     private final ObjectMapper objectMapper;
 
     // Cache the last verified working model so subsequent requests are instant
@@ -31,7 +37,13 @@ public class GeminiAIService {
     // Cache discovered models per API key
     private final Map<String, List<String>> discoveredModelsCache = new ConcurrentHashMap<>();
 
-    private static final int MAX_FALLBACK_ATTEMPTS = 3;
+    public record ChatResponse(
+            String text,
+            String model,
+            int promptTokens,
+            int completionTokens,
+            int totalTokens
+    ) {}
 
     // Fallback models in priority order: prioritizing high-quota Flash-Lite models (15 RPM / 500 RPD)
     private static final String[] STATIC_FALLBACK_MODELS = {
@@ -47,9 +59,6 @@ public class GeminiAIService {
             @Value("${gitly.gemini.api-key:${repomind.gemini.api-key:}}") String injectedKey,
             @Value("${gitly.gemini.model:${repomind.gemini.model:gemini-3.5-flash-lite}}") String configuredModel) {
         this.configuredModel = configuredModel;
-        this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(15))
-                .build();
         this.objectMapper = new ObjectMapper();
         this.apiKey = resolveApiKey(injectedKey);
         if (isConfigured()) {
@@ -57,6 +66,19 @@ public class GeminiAIService {
         } else {
             log.info("GeminiAIService initialized without API key; local Codebase Reasoning Engine will be used until key is provided.");
         }
+    }
+
+    private HttpClient getHttpClient() {
+        if (httpClient == null) {
+            synchronized (this) {
+                if (httpClient == null) {
+                    httpClient = HttpClient.newBuilder()
+                            .connectTimeout(Duration.ofSeconds(15))
+                            .build();
+                }
+            }
+        }
+        return httpClient;
     }
 
     private String resolveApiKey(String injectedKey) {
@@ -71,7 +93,6 @@ public class GeminiAIService {
         if (googleKey != null && !googleKey.trim().isEmpty()) {
             return googleKey.trim();
         }
-        // Check local .env files automatically
         String[] candidates = {".env", "../.env", "../docker/.env", "backend/.env", "docker/.env"};
         for (String path : candidates) {
             try {
@@ -116,13 +137,8 @@ public class GeminiAIService {
     }
 
     public String generateText(String prompt, String overrideApiKey) {
-        String activeKey = (overrideApiKey != null && !overrideApiKey.trim().isEmpty())
-                ? overrideApiKey.trim()
-                : this.apiKey;
-
-        if (activeKey == null || activeKey.trim().isEmpty()) {
-            return null;
-        }
+        String activeKey = resolveActiveKey(overrideApiKey);
+        if (activeKey == null) return null;
 
         List<String> modelsToTry = buildModelList(activeKey);
         int limit = Math.min(modelsToTry.size(), MAX_FALLBACK_ATTEMPTS);
@@ -147,31 +163,150 @@ public class GeminiAIService {
             List<Map<String, String>> history,
             String question,
             String overrideApiKey) {
+        ChatResponse res = generateChatWithMetadata(systemInstruction, history, question, overrideApiKey, null, null);
+        return res != null ? res.text() : null;
+    }
 
-        String activeKey = (overrideApiKey != null && !overrideApiKey.trim().isEmpty())
-                ? overrideApiKey.trim()
-                : this.apiKey;
+    /**
+     * Generates a chat response with optional agentic tool-calling (read_file, search_code)
+     * and returns full token usage metadata.
+     */
+    public ChatResponse generateChatWithMetadata(
+            String systemInstruction,
+            List<Map<String, String>> history,
+            String question,
+            String overrideApiKey,
+            Function<ToolCallRequest, String> toolExecutor,
+            List<String> agentThoughts) {
 
-        if (activeKey == null || activeKey.trim().isEmpty()) {
-            return null;
-        }
+        String activeKey = resolveActiveKey(overrideApiKey);
+        if (activeKey == null) return null;
 
         List<String> modelsToTry = buildModelList(activeKey);
         int limit = Math.min(modelsToTry.size(), MAX_FALLBACK_ATTEMPTS);
 
         for (int i = 0; i < limit; i++) {
             String model = modelsToTry.get(i);
-            InvocationResult result = invokeChatModel(model, systemInstruction, history, question, activeKey);
+            InvocationResult result = toolExecutor != null
+                    ? invokeChatWithTools(model, systemInstruction, history, question, activeKey, toolExecutor, agentThoughts)
+                    : invokeChatModel(model, systemInstruction, history, question, activeKey);
+
             if (result.locationBlocked) {
                 log.warn("Aborting Gemini chat fallback loop: server region is not supported for Gemini Free Tier API.");
                 return null;
             }
             if (result.text != null && !result.text.isBlank()) {
                 this.lastWorkingModel = model;
-                return result.text;
+                return new ChatResponse(result.text, model, result.promptTokens, result.completionTokens, result.totalTokens);
             }
         }
         return null;
+    }
+
+    /**
+     * Streams Gemini tokens in real time via SSE (:streamGenerateContent?alt=sse).
+     */
+    public ChatResponse streamChat(
+            String systemInstruction,
+            List<Map<String, String>> history,
+            String question,
+            String overrideApiKey,
+            Consumer<String> onToken) {
+
+        String activeKey = resolveActiveKey(overrideApiKey);
+        if (activeKey == null) return null;
+
+        List<String> modelsToTry = buildModelList(activeKey);
+        int limit = Math.min(modelsToTry.size(), MAX_FALLBACK_ATTEMPTS);
+
+        for (int i = 0; i < limit; i++) {
+            String model = modelsToTry.get(i);
+            InvocationResult result = invokeStreamChatModel(model, systemInstruction, history, question, activeKey, onToken);
+            if (result.locationBlocked) {
+                log.warn("Aborting Gemini stream fallback loop: server region is not supported for Gemini Free Tier API.");
+                return null;
+            }
+            if (result.text != null && !result.text.isBlank()) {
+                this.lastWorkingModel = model;
+                return new ChatResponse(result.text, model, result.promptTokens, result.completionTokens, result.totalTokens);
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Generates a single 768-d embedding vector using Gemini's free-tier embedding model.
+     */
+    public float[] embedText(String text, int dimensions) {
+        List<float[]> res = batchEmbedTexts(List.of(text), dimensions);
+        return res.isEmpty() ? null : res.get(0);
+    }
+
+    /**
+     * Batch-embeds up to 60 chunks in minimal free-tier API calls using batchEmbedContents.
+     */
+    public List<float[]> batchEmbedTexts(List<String> texts, int dimensions) {
+        String activeKey = resolveActiveKey(null);
+        if (activeKey == null || texts == null || texts.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        String[] embedModels = {"gemini-embedding-001", "text-embedding-004"};
+        for (String embedModel : embedModels) {
+            try {
+                String url = "https://generativelanguage.googleapis.com/v1beta/models/"
+                        + embedModel + ":batchEmbedContents?key=" + activeKey;
+
+                List<Map<String, Object>> requests = new ArrayList<>();
+                for (String t : texts) {
+                    Map<String, Object> req = new LinkedHashMap<>();
+                    req.put("model", "models/" + embedModel);
+                    req.put("content", Map.of("parts", List.of(Map.of("text", t))));
+                    req.put("outputDimensionality", dimensions);
+                    requests.add(req);
+                }
+
+                String json = objectMapper.writeValueAsString(Map.of("requests", requests));
+                HttpRequest request = HttpRequest.newBuilder()
+                        .uri(URI.create(url))
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(json))
+                        .timeout(Duration.ofSeconds(30))
+                        .build();
+
+                HttpResponse<String> response = getHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+                if (response.statusCode() == 200) {
+                    JsonNode root = objectMapper.readTree(response.body());
+                    JsonNode embeddingsNode = root.path("embeddings");
+                    if (embeddingsNode.isArray() && embeddingsNode.size() == texts.size()) {
+                        List<float[]> vectors = new ArrayList<>(texts.size());
+                        for (JsonNode emb : embeddingsNode) {
+                            JsonNode values = emb.path("values");
+                            float[] vec = new float[values.size()];
+                            for (int j = 0; j < values.size(); j++) {
+                                vec[j] = (float) values.get(j).asDouble();
+                            }
+                            vectors.add(vec);
+                        }
+                        return vectors;
+                    }
+                } else {
+                    log.debug("Embedding model {} returned HTTP {}: {}", embedModel, response.statusCode(), response.body());
+                }
+            } catch (Exception e) {
+                log.debug("Embedding model {} failed: {}", embedModel, e.getMessage());
+            }
+        }
+        return Collections.emptyList();
+    }
+
+    public record ToolCallRequest(String name, Map<String, Object> args) {}
+
+    private String resolveActiveKey(String overrideApiKey) {
+        String activeKey = (overrideApiKey != null && !overrideApiKey.trim().isEmpty())
+                ? overrideApiKey.trim()
+                : this.apiKey;
+        return (activeKey == null || activeKey.trim().isEmpty()) ? null : activeKey;
     }
 
     /**
@@ -181,15 +316,13 @@ public class GeminiAIService {
      * 3. Discovered models from Google API (filtered for text/chat, prioritized by stability)
      * 4. Static fallbacks
      */
-    private List<String> buildModelList(String activeKey) {
+    List<String> buildModelList(String activeKey) {
         List<String> models = new ArrayList<>();
 
-        // If we recently succeeded with a model, put it at the very top
         if (lastWorkingModel != null && !lastWorkingModel.isBlank()) {
             models.add(lastWorkingModel);
         }
 
-        // Add explicitly configured model
         if (configuredModel != null && !configuredModel.isBlank()) {
             String cleanConf = cleanModelName(configuredModel);
             if (!models.contains(cleanConf)) {
@@ -197,7 +330,6 @@ public class GeminiAIService {
             }
         }
 
-        // Check cache or discover from Google API
         List<String> discovered = discoveredModelsCache.get(activeKey);
         if (discovered == null || discovered.isEmpty()) {
             discovered = queryGoogleForSupportedModels(activeKey);
@@ -214,7 +346,6 @@ public class GeminiAIService {
             }
         }
 
-        // Static fallbacks
         for (String fallback : STATIC_FALLBACK_MODELS) {
             if (!models.contains(fallback)) {
                 models.add(fallback);
@@ -233,7 +364,7 @@ public class GeminiAIService {
                     .timeout(Duration.ofSeconds(10))
                     .build();
 
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response = getHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
 
             if (response.statusCode() == 200) {
                 JsonNode root = objectMapper.readTree(response.body());
@@ -254,7 +385,6 @@ public class GeminiAIService {
                         if (supportsGenerate) {
                             String name = cleanModelName(m.path("name").asText(""));
                             if (!name.isBlank()) {
-                                // Filter out non-text/specialized and retired models
                                 if (!name.contains("-tts") && !name.contains("-image") && !name.contains("-transcribe")
                                         && !name.contains("lyria") && !name.contains("robotics") && !name.contains("computer-use")
                                         && !name.equals("gemini-2.5-flash") && !name.startsWith("gemini-2.0-") && !name.startsWith("gemini-1.5-")) {
@@ -264,9 +394,7 @@ public class GeminiAIService {
                         }
                     }
 
-                    // Prioritize stable flash models: 3.5-flash, 3.5-flash-lite, 2.5-flash, 3.1-flash-lite
                     usable.sort((a, b) -> Integer.compare(scoreModel(b), scoreModel(a)));
-
                     log.info("Discovered and prioritized text Gemini models: {}", usable);
                     return usable;
                 }
@@ -279,34 +407,44 @@ public class GeminiAIService {
         return Collections.emptyList();
     }
 
-    private int scoreModel(String name) {
+    int scoreModel(String name) {
         int score = 0;
         if (name.contains("flash")) score += 20;
         if (name.equals("gemini-3.5-flash-lite")) score += 60;
         else if (name.equals("gemini-3.1-flash-lite")) score += 55;
         else if (name.equals("gemini-3.5-flash")) score += 40;
-        else if (name.equals("gemini-3.8-flash")) score += 10; // lower score due to 5 RPM limit
-        else if (name.equals("gemini-3.6-flash")) score += 10; // lower score due to 5 RPM limit
+        else if (name.equals("gemini-3.8-flash")) score += 10;
+        else if (name.equals("gemini-3.6-flash")) score += 10;
         else if (name.contains("preview")) score -= 5;
         return score;
     }
 
-    private static final class InvocationResult {
+    static final class InvocationResult {
         final String text;
         final boolean locationBlocked;
+        final int promptTokens;
+        final int completionTokens;
+        final int totalTokens;
 
         InvocationResult(String text, boolean locationBlocked) {
+            this(text, locationBlocked, 0, 0, 0);
+        }
+
+        InvocationResult(String text, boolean locationBlocked, int promptTokens, int completionTokens, int totalTokens) {
             this.text = text;
             this.locationBlocked = locationBlocked;
+            this.promptTokens = promptTokens;
+            this.completionTokens = completionTokens;
+            this.totalTokens = totalTokens;
         }
     }
 
-    private boolean isLocationBlockedResponse(int statusCode, String body) {
+    boolean isLocationBlockedResponse(int statusCode, String body) {
         return statusCode == 400 && body != null
                 && (body.contains("FAILED_PRECONDITION") || body.contains("location is not supported"));
     }
 
-    private String cleanModelName(String raw) {
+    String cleanModelName(String raw) {
         if (raw == null) return "";
         String s = raw.trim();
         if (s.startsWith("models/")) {
@@ -328,7 +466,6 @@ public class GeminiAIService {
             );
 
             String json = objectMapper.writeValueAsString(body);
-
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(url))
                     .header("Content-Type", "application/json")
@@ -336,10 +473,10 @@ public class GeminiAIService {
                     .timeout(Duration.ofSeconds(45))
                     .build();
 
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response = getHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
 
             if (response.statusCode() == 200) {
-                return new InvocationResult(extractTextFromResponse(response.body()), false);
+                return parseInvocationSuccess(response.body());
             } else if (isLocationBlockedResponse(response.statusCode(), response.body())) {
                 log.warn("Gemini model {} blocked by region (HTTP 400 FAILED_PRECONDITION): {}", cleanModel, response.body());
                 return new InvocationResult(null, true);
@@ -354,6 +491,30 @@ public class GeminiAIService {
         return new InvocationResult(null, false);
     }
 
+    private List<Map<String, Object>> buildChatContents(List<Map<String, String>> history, String question) {
+        List<Map<String, Object>> contents = new ArrayList<>();
+        if (history != null && !history.isEmpty()) {
+            for (Map<String, String> item : history) {
+                String role = item.getOrDefault("role", "user");
+                String text = item.getOrDefault("text", "");
+                if (!text.isBlank()) {
+                    String geminiRole = "assistant".equalsIgnoreCase(role) || "model".equalsIgnoreCase(role)
+                            ? "model"
+                            : "user";
+                    contents.add(new LinkedHashMap<>(Map.of(
+                            "role", geminiRole,
+                            "parts", List.of(Map.of("text", text))
+                    )));
+                }
+            }
+        }
+        contents.add(new LinkedHashMap<>(Map.of(
+                "role", "user",
+                "parts", List.of(Map.of("text", question))
+        )));
+        return contents;
+    }
+
     private InvocationResult invokeChatModel(
             String model,
             String systemInstruction,
@@ -366,40 +527,13 @@ public class GeminiAIService {
             String url = "https://generativelanguage.googleapis.com/v1beta/models/"
                     + cleanModel + ":generateContent?key=" + activeKey;
 
-            List<Map<String, Object>> contents = new ArrayList<>();
-
-            if (history != null && !history.isEmpty()) {
-                for (Map<String, String> item : history) {
-                    String role = item.getOrDefault("role", "user");
-                    String text = item.getOrDefault("text", "");
-                    if (!text.isBlank()) {
-                        String geminiRole = "assistant".equalsIgnoreCase(role) || "model".equalsIgnoreCase(role)
-                                ? "model"
-                                : "user";
-                        contents.add(Map.of(
-                                "role", geminiRole,
-                                "parts", List.of(Map.of("text", text))
-                        ));
-                    }
-                }
-            }
-
-            contents.add(Map.of(
-                    "role", "user",
-                    "parts", List.of(Map.of("text", question))
-            ));
-
             Map<String, Object> body = new HashMap<>();
-            body.put("contents", contents);
-
+            body.put("contents", buildChatContents(history, question));
             if (systemInstruction != null && !systemInstruction.isBlank()) {
-                body.put("system_instruction", Map.of(
-                        "parts", List.of(Map.of("text", systemInstruction))
-                ));
+                body.put("system_instruction", Map.of("parts", List.of(Map.of("text", systemInstruction))));
             }
 
             String json = objectMapper.writeValueAsString(body);
-
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(url))
                     .header("Content-Type", "application/json")
@@ -407,17 +541,16 @@ public class GeminiAIService {
                     .timeout(Duration.ofSeconds(45))
                     .build();
 
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response = getHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
 
             if (response.statusCode() == 200) {
-                return new InvocationResult(extractTextFromResponse(response.body()), false);
+                return parseInvocationSuccess(response.body());
             } else if (isLocationBlockedResponse(response.statusCode(), response.body())) {
                 log.warn("Gemini chat model {} blocked by region (HTTP 400 FAILED_PRECONDITION): {}", cleanModel, response.body());
                 return new InvocationResult(null, true);
             } else if (response.statusCode() == 503 || response.statusCode() == 429) {
                 log.warn("Gemini chat model {} returned HTTP {}: high demand/rate-limited, failing over to next model...", cleanModel, response.statusCode());
             } else if (response.statusCode() == 400 && systemInstruction != null) {
-                // If model returns 400 because system_instruction isn't supported, retry with prepended prompt
                 String combinedPrompt = systemInstruction + "\n\nUser Question: " + question;
                 return invokeModel(cleanModel, combinedPrompt, activeKey);
             } else {
@@ -429,23 +562,234 @@ public class GeminiAIService {
         return new InvocationResult(null, false);
     }
 
-    private String extractTextFromResponse(String responseBody) {
+    /**
+     * Bounded agentic tool-calling loop (read_file, search_code) using Gemini Function Declarations.
+     */
+    private InvocationResult invokeChatWithTools(
+            String model,
+            String systemInstruction,
+            List<Map<String, String>> history,
+            String question,
+            String activeKey,
+            Function<ToolCallRequest, String> toolExecutor,
+            List<String> agentThoughts) {
+
+        String cleanModel = cleanModelName(model);
+        List<Map<String, Object>> contents = buildChatContents(history, question);
+
+        List<Map<String, Object>> tools = List.of(Map.of(
+                "functionDeclarations", List.of(
+                        Map.of(
+                                "name", "read_file",
+                                "description", "Reads the full source code of a file in the repository by its relative path.",
+                                "parameters", Map.of(
+                                        "type", "OBJECT",
+                                        "properties", Map.of("path", Map.of("type", "STRING", "description", "Relative file path")),
+                                        "required", List.of("path")
+                                )
+                        ),
+                        Map.of(
+                                "name", "search_code",
+                                "description", "Searches repository files for a symbol, class, function, or keyword.",
+                                "parameters", Map.of(
+                                        "type", "OBJECT",
+                                        "properties", Map.of("keyword", Map.of("type", "STRING", "description", "Search keyword or symbol name")),
+                                        "required", List.of("keyword")
+                                )
+                        )
+                )
+        ));
+
+        int totalPrompt = 0, totalComp = 0, totalAll = 0;
+
         try {
-            JsonNode root = objectMapper.readTree(responseBody);
-            JsonNode candidates = root.path("candidates");
-            if (candidates.isArray() && !candidates.isEmpty()) {
-                JsonNode parts = candidates.get(0).path("content").path("parts");
-                if (parts.isArray() && !parts.isEmpty()) {
-                    StringBuilder textBuilder = new StringBuilder();
-                    for (JsonNode part : parts) {
-                        String text = part.path("text").asText("");
-                        textBuilder.append(text);
-                    }
-                    return textBuilder.toString();
+            for (int hop = 0; hop <= MAX_TOOL_HOPS; hop++) {
+                String url = "https://generativelanguage.googleapis.com/v1beta/models/"
+                        + cleanModel + ":generateContent?key=" + activeKey;
+
+                Map<String, Object> body = new HashMap<>();
+                body.put("contents", contents);
+                body.put("tools", tools);
+                if (systemInstruction != null && !systemInstruction.isBlank()) {
+                    body.put("system_instruction", Map.of("parts", List.of(Map.of("text", systemInstruction))));
                 }
+
+                HttpRequest request = HttpRequest.newBuilder()
+                        .uri(URI.create(url))
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)))
+                        .timeout(Duration.ofSeconds(45))
+                        .build();
+
+                HttpResponse<String> response = getHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+
+                if (isLocationBlockedResponse(response.statusCode(), response.body())) {
+                    return new InvocationResult(null, true);
+                }
+                if (response.statusCode() != 200) {
+                    if (hop == 0 && response.statusCode() == 400) {
+                        // Model doesn't support tools; fall back cleanly to standard chat
+                        return invokeChatModel(cleanModel, systemInstruction, history, question, activeKey);
+                    }
+                    return new InvocationResult(null, false);
+                }
+
+                JsonNode root = objectMapper.readTree(response.body());
+                JsonNode usage = root.path("usageMetadata");
+                totalPrompt += usage.path("promptTokenCount").asInt(0);
+                totalComp += usage.path("candidatesTokenCount").asInt(0);
+                totalAll += usage.path("totalTokenCount").asInt(0);
+
+                JsonNode parts = root.path("candidates").path(0).path("content").path("parts");
+                if (!parts.isArray() || parts.isEmpty()) {
+                    return new InvocationResult(null, false);
+                }
+
+                JsonNode functionCallNode = null;
+                StringBuilder textOut = new StringBuilder();
+                for (JsonNode p : parts) {
+                    if (p.has("functionCall")) {
+                        functionCallNode = p.get("functionCall");
+                    } else if (p.has("text")) {
+                        textOut.append(p.path("text").asText(""));
+                    }
+                }
+
+                if (functionCallNode == null) {
+                    return new InvocationResult(textOut.toString(), false, totalPrompt, totalComp, totalAll);
+                }
+
+                String fnName = functionCallNode.path("name").asText("");
+                Map<String, Object> argsMap = objectMapper.convertValue(
+                        functionCallNode.path("args"),
+                        objectMapper.getTypeFactory().constructMapType(Map.class, String.class, Object.class)
+                );
+
+                if (agentThoughts != null) {
+                    agentThoughts.add("Agent tool call: " + fnName + "(" + argsMap + ")");
+                }
+
+                String toolResult = toolExecutor.apply(new ToolCallRequest(fnName, argsMap));
+
+                // Append model functionCall and user functionResponse turns
+                contents.add(Map.of(
+                        "role", "model",
+                        "parts", List.of(Map.of("functionCall", Map.of("name", fnName, "args", argsMap)))
+                ));
+                contents.add(Map.of(
+                        "role", "user",
+                        "parts", List.of(Map.of("functionResponse", Map.of(
+                                "name", fnName,
+                                "response", Map.of("result", toolResult)
+                        )))
+                ));
             }
         } catch (Exception e) {
+            log.warn("Gemini tool-calling failed on {}: {}", cleanModel, e.getMessage());
+        }
+        return new InvocationResult(null, false);
+    }
+
+    private InvocationResult invokeStreamChatModel(
+            String model,
+            String systemInstruction,
+            List<Map<String, String>> history,
+            String question,
+            String activeKey,
+            Consumer<String> onToken) {
+
+        String cleanModel = cleanModelName(model);
+        try {
+            String url = "https://generativelanguage.googleapis.com/v1beta/models/"
+                    + cleanModel + ":streamGenerateContent?alt=sse&key=" + activeKey;
+
+            Map<String, Object> body = new HashMap<>();
+            body.put("contents", buildChatContents(history, question));
+            if (systemInstruction != null && !systemInstruction.isBlank()) {
+                body.put("system_instruction", Map.of("parts", List.of(Map.of("text", systemInstruction))));
+            }
+
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body)))
+                    .timeout(Duration.ofSeconds(60))
+                    .build();
+
+            HttpResponse<Stream<String>> response = getHttpClient().send(request, HttpResponse.BodyHandlers.ofLines());
+            if (response.statusCode() != 200) {
+                String errBody = response.body().reduce("", (a, b) -> a + b);
+                if (isLocationBlockedResponse(response.statusCode(), errBody)) {
+                    return new InvocationResult(null, true);
+                }
+                log.warn("Gemini stream model {} returned HTTP {}", cleanModel, response.statusCode());
+                return new InvocationResult(null, false);
+            }
+
+            StringBuilder fullText = new StringBuilder();
+            int[] tokens = new int[3];
+            response.body().forEach(line -> {
+                if (line != null && line.startsWith("data:")) {
+                    String payload = line.substring(5).trim();
+                    if (payload.isEmpty() || "[DONE]".equals(payload)) return;
+                    try {
+                        JsonNode root = objectMapper.readTree(payload);
+                        JsonNode parts = root.path("candidates").path(0).path("content").path("parts");
+                        if (parts.isArray()) {
+                            for (JsonNode p : parts) {
+                                String chunk = p.path("text").asText("");
+                                if (!chunk.isEmpty()) {
+                                    fullText.append(chunk);
+                                    if (onToken != null) onToken.accept(chunk);
+                                }
+                            }
+                        }
+                        JsonNode usage = root.path("usageMetadata");
+                        if (!usage.isMissingNode()) {
+                            tokens[0] = Math.max(tokens[0], usage.path("promptTokenCount").asInt(0));
+                            tokens[1] = Math.max(tokens[1], usage.path("candidatesTokenCount").asInt(0));
+                            tokens[2] = Math.max(tokens[2], usage.path("totalTokenCount").asInt(0));
+                        }
+                    } catch (Exception ignored) {}
+                }
+            });
+
+            if (fullText.isEmpty()) {
+                return new InvocationResult(null, false);
+            }
+            return new InvocationResult(fullText.toString(), false, tokens[0], tokens[1], tokens[2]);
+        } catch (Exception e) {
+            log.warn("Gemini stream model {} failed: {}", cleanModel, e.getMessage());
+        }
+        return new InvocationResult(null, false);
+    }
+
+    InvocationResult parseInvocationSuccess(String responseBody) {
+        try {
+            JsonNode root = objectMapper.readTree(responseBody);
+            String text = extractTextFromRoot(root);
+            JsonNode usage = root.path("usageMetadata");
+            int prompt = usage.path("promptTokenCount").asInt(0);
+            int comp = usage.path("candidatesTokenCount").asInt(0);
+            int total = usage.path("totalTokenCount").asInt(0);
+            return new InvocationResult(text, false, prompt, comp, total);
+        } catch (Exception e) {
             log.error("Failed to parse Gemini JSON response: {}", e.getMessage());
+        }
+        return new InvocationResult(null, false);
+    }
+
+    private String extractTextFromRoot(JsonNode root) {
+        JsonNode candidates = root.path("candidates");
+        if (candidates.isArray() && !candidates.isEmpty()) {
+            JsonNode parts = candidates.get(0).path("content").path("parts");
+            if (parts.isArray() && !parts.isEmpty()) {
+                StringBuilder textBuilder = new StringBuilder();
+                for (JsonNode part : parts) {
+                    textBuilder.append(part.path("text").asText(""));
+                }
+                return textBuilder.toString();
+            }
         }
         return null;
     }

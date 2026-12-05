@@ -1,44 +1,39 @@
-# Gitly AI — Visual Repository Intelligence & Codebase AI Platform
+# Gitly AI — Visual Repository Intelligence & Hybrid RAG Platform
 
-> **Understand any unfamiliar GitHub repository visually. Onboard faster with automated architecture topologies, AST symbol extraction, and interactive diagram-generating Gitly AI chat.**
+> **Understand any unfamiliar GitHub repository visually. Powered by Neon `pgvector` Hybrid RAG, real-time SSE token streaming, agentic tool calling, and interactive Mermaid architecture topologies.**
 
 ---
 
 ## 📌 Overview
 
-**Gitly AI** is an open-source visual codebase intelligence platform built to help software engineers and developers understand complex, unfamiliar codebases effortlessly.
+**Gitly AI** is an AI-native codebase intelligence platform built with **Java 17 / Spring Boot 3.3**, **Neon PostgreSQL (`pgvector`)**, **Google Gemini API**, and **React 18 + TypeScript + Tailwind CSS**.
 
-By simply providing a public GitHub repository URL, Gitly clones the tree, performs static AST and manifest code analysis across multiple programming languages, synthesizes interactive **GitDiagram-style visual system topologies**, maps data models, and provides **Gitly AI** — a conversational copilot that can explain architecture, audit dependencies, break down APIs, guide developer onboarding, and synthesize custom visual Mermaid diagrams on demand.
+Provide any public GitHub repository URL and Gitly AI clones the repository, parses multi-language components and APIs, chunks and indexes source files into `pgvector` embeddings, synthesizes interactive **Mermaid architecture & ER diagrams**, and provides a **real-time streaming AI Copilot** backed by Hybrid RAG and bounded agentic tool calling.
 
 ---
 
-## ✨ Key Capabilities
+## ✨ Key Engineering Highlights
 
-1. **GitDiagram-Style Interactive Visual Architecture**:
-   - Automatically clusters discovered components into functional tiers: *Entry & Routing*, *Views & UI*, *Core Services & Logic*, and *Data Access & Persistence*.
-   - Renders live interactive SVG topologies via Mermaid with zoom, pan, reset, and raw source export.
-   - Connects components using real static import relationships (`import`, `from X import Y`).
+1. **Hybrid RAG (`Neon pgvector` + Lexical Ranking):**
+   - [`CodeChunker`](backend/src/main/java/com/repomind/service/CodeChunker.java) splits source files into line-aware overlapping chunks.
+   - [`VectorRagService`](backend/src/main/java/com/repomind/service/VectorRagService.java) batch-embeds chunks via Gemini's free-tier `gemini-embedding-001` (`768`-dim) and stores them in **Neon PostgreSQL `pgvector`** (with automatic in-memory cosine similarity fallback for H2 dev/test).
+   - Queries combine semantic vector similarity (`<=>` cosine distance) with AST/keyword component ranking.
 
-2. **Gitly AI Codebase Assistant (with Live Diagram Synthesis)**:
-   - Ask natural language questions about any file, workflow, authentication mechanism, or database query.
-   - **Generates Diagrams on the Fly**: Whenever requested, Gitly AI creates valid Mermaid diagrams that render interactively inside the chat stream.
-   - Built-in default deep-dive prompts for **Components & Architecture**, **APIs & Route Handlers**, **Dependencies Audit**, **5-Day Onboarding Guide**, and **Data Models**.
-   - Integrates Google Gemini LLMs with automatic multi-model fallback (`gemini-3.5-flash`, `gemini-3.5-flash-lite`, `gemini-2.5-flash`) + offline reasoning engine.
+2. **Real-Time SSE Streaming & Agentic Tool Calling:**
+   - `POST /api/v1/repositories/{id}/chat/stream` streams tokens in real time over **Server-Sent Events (`SseEmitter`)** using Gemini's `:streamGenerateContent?alt=sse`.
+   - [`GeminiAIService`](backend/src/main/java/com/repomind/service/GeminiAIService.java) supports bounded **Gemini Function Calling** (`read_file`, `search_code`) so the agent can inspect additional files on demand.
 
-3. **Deep Polyglot Code Intelligence**:
-   - **Java & Spring Boot**: Detects `@RestController`, `@Service`, `@Repository`, `@Entity`, and mapped HTTP routes.
-   - **Python**: Detects Streamlit views, FastAPI/Flask route handlers, function definitions (`def ...`), and Firestore/SQL queries.
-   - **TypeScript & React / Next.js**: Maps page routes, UI components, custom hooks, and state context providers.
-   - **Go, Rust, C#, PHP**: Extracts primary modules and ecosystem packages.
+3. **Resilient Multi-Model LLM Gateway:**
+   - Dynamically discovers supported `generateContent` models, prioritizes high-quota free-tier models (`gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`), filters retired models (`gemini-2.5-flash`), caps fallback retries (`MAX_FALLBACK_ATTEMPTS = 3`), aborts fast on `400 FAILED_PRECONDITION` region blocks, and falls back seamlessly to a deterministic offline reasoning engine.
 
-4. **Interactive File & Module Explorer**:
-   - Interactive folder and file tree with automatic role summaries explaining what each file and directory is responsible for.
+4. **LLM Observability & Multi-Tenant Session Persistence:**
+   - Tracks `latencyMs`, `promptTokens`, `completionTokens`, and `totalTokens` (`usageMetadata`) per assistant turn in PostgreSQL (`chat_messages`).
+   - Exposes `GET /api/v1/repositories/metrics` for aggregate latency, token consumption, `pgvector` chunk counts, and Gemini vs. fallback ratios.
+   - Isolates user chat histories via `X-Session-Token` and prunes stale clones via [`CachePruningService`](backend/src/main/java/com/repomind/service/CachePruningService.java).
 
-5. **Data & Persistence Layer**:
-   - Deep inspection of database technologies, models, collections, and Entity-Relationship diagrams.
-
-6. **Zero-Database Lightweight Deployment**:
-   - Runs in-memory with zero external database dependencies (PostgreSQL/Redis are not required).
+5. **Mermaid Grammar Sanitizer & Responsive Liquid Glass UI:**
+   - [`mermaidSanitizer.ts`](frontend/src/lib/mermaidSanitizer.ts) normalizes multi-word `subgraph` IDs, edge/node quoting, and `erDiagram` generic types before `mermaid.parse()` validation.
+   - Apple Liquid Glass + Soft Burgundy responsive UI adapted across desktop, tablet, and mobile (`320px`–`1920px`).
 
 ---
 
@@ -46,143 +41,66 @@ By simply providing a public GitHub repository URL, Gitly clones the tree, perfo
 
 ```mermaid
 flowchart TB
-    Client["Browser / Developer Workbench\n(React 18 + Vite + Tailwind CSS)"]
+    Client["React 18 + TypeScript UI<br/>(SSE Stream + Mermaid Viewer)"]
 
-    subgraph Backend ["Gitly Backend Core (Spring Boot 3.3.x / Java 17/21)"]
-        Controller["RepositoryController\n(/api/v1/repositories)"]
-        
-        subgraph Engine ["Understanding & Analysis Engine"]
-            GitService["GitHubRepositoryService\n(Shallow Git Clone)"]
-            Understanding["RepositoryUnderstandingService\n(AST & Manifest Parser)"]
-            TopologyBuilder["GitDiagram Topology Generator\n(Mermaid Synthesizer)"]
-            RAGEngine["Codebase Reasoning & Context Indexer"]
-        end
-
-        subgraph AIService ["AI Integration Layer"]
-            GeminiClient["GeminiAIService\n(Google Generative AI Client)"]
-        end
-
-        subgraph InMemStore ["In-Memory Store"]
-            AnalysisCache["ConcurrentHashMap Analysis Store"]
-            FileCache["Source File Memory Cache"]
-        end
+    subgraph Backend ["Spring Boot 3.3 Backend (Java 17)"]
+        Controller["RepositoryController<br/>(/api/v1/repositories)"]
+        Understanding["RepositoryUnderstandingService<br/>(AST + Hybrid RAG + Tool Executor)"]
+        Chunker["CodeChunker & VectorRagService"]
+        Gemini["GeminiAIService<br/>(SSE + Function Calling + Embeddings)"]
     end
 
-    Client -->|HTTP / REST| Controller
+    subgraph Persistence ["Neon PostgreSQL (Free Tier)"]
+        PG[("Relational Tables<br/>repositories, chat_sessions, chat_messages")]
+        PGV[("pgvector Store<br/>code_chunks vector(768)")]
+    end
+
+    Client -->|"REST / SSE"| Controller
     Controller --> Understanding
-    Understanding --> GitService
-    Understanding --> TopologyBuilder
-    Understanding --> RAGEngine
-    RAGEngine --> GeminiClient
-    Understanding --> InMemStore
-    GitService -->|Local Clone| TempFS[("Local Temp Directory")]
+    Understanding --> Chunker
+    Understanding --> Gemini
+    Chunker -->|"Batch Embeddings"| Gemini
+    Chunker -->|"Cosine Similarity"| PGV
+    Understanding -->|"JPA / Hibernate"| PG
 ```
 
 ---
 
-## 🚀 Quickstart Guide
+## 🚀 Quickstart (100% Free Local & Cloud Setup)
 
 ### Prerequisites
-- **Java 17** or **Java 21**
-- **Apache Maven 3.8+**
-- **Node.js 18+** and **npm**
-- **Git** installed and available in your `PATH`
-- *(Optional)* Free Google Gemini API Key from [Google AI Studio](https://aistudio.google.com/)
+- **Java 17+**, **Apache Maven 3.8+**
+- **Node.js 22+**, **npm**
+- **Git** in `PATH`
+- *(Optional)* Free **Neon PostgreSQL** database ([neon.tech](https://neon.tech)) & **Google Gemini API Key** ([aistudio.google.com](https://aistudio.google.com))
 
----
-
-### Option 1: Run Locally (2 Terminals)
-
-#### 1. Start the Spring Boot Backend
+### 1. Configure Environment
+Copy `.env.example` to `.env` (already gitignored):
 ```bash
-cd backend
-
-# Optional: Set your Gemini API key (or set it directly in the web UI)
-export GEMINI_API_KEY="your_api_key_here"      # Linux / macOS
-$env:GEMINI_API_KEY="your_api_key_here"         # Windows PowerShell
-
-mvn spring-boot:run
+SPRING_DATASOURCE_URL=jdbc:postgresql://<your-neon-host>/neondb?sslmode=require
+SPRING_DATASOURCE_USERNAME=neondb_owner
+SPRING_DATASOURCE_PASSWORD=your_password
+GEMINI_API_KEY=your_gemini_api_key
 ```
-* Backend runs at: `http://localhost:8080`
-* Swagger UI Docs: `http://localhost:8080/swagger-ui.html`
+*(Or run with the `dev` Spring profile `mvn spring-boot:run -Dspring-boot.run.profiles=dev` for zero-setup H2 in-memory mode.)*
 
-#### 2. Start the React Frontend
+### 2. Run Backend & Frontend
 ```bash
+# Terminal 1: Backend (http://localhost:8080)
+cd backend
+mvn spring-boot:run
+
+# Terminal 2: Frontend (http://localhost:3000)
 cd frontend
 npm install
 npm run dev
 ```
-* Open `http://localhost:3000` in your browser.
 
----
-
-### Option 2: Run with Docker Compose
-
+### 3. Run Tests
 ```bash
-cd docker
-docker compose up --build
+# Backend JUnit 5 tests
+cd backend && mvn test
+
+# Frontend Mermaid sanitizer tests
+cd frontend && npm test
 ```
-Both backend (`:8080`) and frontend (`:3000`) will build and run in coordinated containers.
-
----
-
-## 📡 REST API Reference
-
-| Method | Endpoint | Description |
-|---|---|---|
-| `GET` | `/api/v1/repositories/health` | Health status and Gemini AI configuration check |
-| `POST` | `/api/v1/repositories/config/api-key` | Set/update Gemini API key dynamically at runtime |
-| `POST` | `/api/v1/repositories/analyze` | Clone and analyze a GitHub repository |
-| `GET` | `/api/v1/repositories` | List all analyzed repositories in session |
-| `GET` | `/api/v1/repositories/{id}` | Get full repository analysis payload |
-| `GET` | `/api/v1/repositories/{id}/architecture` | Get visual architecture Mermaid diagram & layers |
-| `GET` | `/api/v1/repositories/{id}/structure` | Get interactive folder & file tree |
-| `GET` | `/api/v1/repositories/{id}/workflows` | Get execution sequence diagrams |
-| `GET` | `/api/v1/repositories/{id}/components` | Get discovered classes, hooks, and modules |
-| `GET` | `/api/v1/repositories/{id}/apis` | Get discovered HTTP endpoints and route handlers |
-| `GET` | `/api/v1/repositories/{id}/database` | Get detected database technologies & models |
-| `GET` | `/api/v1/repositories/{id}/onboarding-guide` | Get customized 5-day developer onboarding plan |
-| `POST` | `/api/v1/repositories/{id}/chat` | Ask questions about the codebase |
-
----
-
-## 📁 Repository Structure
-
-```text
-codeintel-ai/
-├── backend/
-│   ├── pom.xml
-│   ├── Dockerfile
-│   └── src/
-│       ├── main/
-│       │   ├── java/com/repomind/
-│       │   │   ├── RepoMindApplication.java
-│       │   │   ├── config/          # CORS & environment configuration
-│       │   │   ├── controller/      # REST API endpoints
-│       │   │   ├── dto/             # Analysis result & request models
-│       │   │   ├── exception/       # Global exception handlers
-│       │   │   └── service/         # AST scanner, Git engine, and Gemini AI client
-│       │   └── resources/
-│       │       └── application.yml
-│       └── test/                    # Unit & integration test suites
-├── frontend/
-│   ├── package.json
-│   ├── vite.config.ts
-│   ├── Dockerfile
-│   └── src/
-│       ├── App.tsx                  # Developer workbench & GitDiagram canvas
-│       ├── main.tsx
-│       └── index.css                # Clean, anti-slop developer typography
-├── docker/
-│   └── docker-compose.yml           # Full-stack container orchestration
-├── docs/
-│   ├── ARCHITECTURE.md              # Deep architectural specification
-│   └── SETUP_GUIDE.md               # Step-by-step developer setup
-└── LICENSE                          # MIT License
-```
-
----
-
-## 🛡️ License
-
-This project is licensed under the [MIT License](LICENSE).

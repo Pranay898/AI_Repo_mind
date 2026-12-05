@@ -890,7 +890,16 @@ export function App() {
   const [copiedFile, setCopiedFile] = useState(false);
 
   const [chatMessages, setChatMessages] = useState<
-    Array<{ role: 'user' | 'assistant'; text: string; thoughts?: string[]; files?: string[]; engine?: string; createdAt?: string }>
+    Array<{
+      role: 'user' | 'assistant';
+      text: string;
+      thoughts?: string[];
+      files?: string[];
+      engine?: string;
+      createdAt?: string;
+      latencyMs?: number;
+      totalTokens?: number;
+    }>
   >([]);
   const [chatQuestion, setChatQuestion] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
@@ -1103,13 +1112,101 @@ export function App() {
 
     const userMsg = questionText.trim();
     const userTime = new Date().toISOString();
-    setChatMessages(prev => [...prev, { role: 'user', text: userMsg, createdAt: userTime }]);
+    const history = chatMessages.map(m => ({ role: m.role, text: m.text }));
+    const assistantTime = new Date().toISOString();
+
+    setChatMessages(prev => [
+      ...prev,
+      { role: 'user', text: userMsg, createdAt: userTime },
+      { role: 'assistant', text: '', engine: geminiActive ? 'Streaming...' : 'Gitly AI Engine', createdAt: assistantTime }
+    ]);
     setChatQuestion('');
     setChatLoading(true);
 
-    try {
-      const history = chatMessages.map(m => ({ role: m.role, text: m.text }));
+    const updateLastAssistant = (updater: (prevMsg: any) => any) => {
+      setChatMessages(prev => {
+        const next = [...prev];
+        const lastIdx = next.length - 1;
+        if (lastIdx >= 0 && next[lastIdx].role === 'assistant') {
+          next[lastIdx] = updater(next[lastIdx]);
+        }
+        return next;
+      });
+    };
 
+    try {
+      const streamRes = await fetch(`${API_BASE}/api/v1/repositories/${analysis.repositoryId}/chat/stream`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Session-Token': getSessionToken()
+        },
+        body: JSON.stringify({
+          question: userMsg,
+          history: history.slice(-6),
+          apiKey: apiKeyInput.trim() || undefined
+        })
+      });
+
+      if (streamRes.ok && streamRes.body) {
+        const reader = streamRes.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let currentEvent = 'message';
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split(/\r?\n/);
+          buffer = lines.pop() ?? '';
+
+          for (const line of lines) {
+            if (line.startsWith('event:')) {
+              currentEvent = line.slice(6).trim();
+            } else if (line.startsWith('data:')) {
+              const rawJson = line.slice(5).trim();
+              if (!rawJson) continue;
+              try {
+                const payload = JSON.parse(rawJson);
+                if (currentEvent === 'meta') {
+                  updateLastAssistant(m => ({
+                    ...m,
+                    thoughts: payload.agentThoughts,
+                    files: payload.referencedFiles
+                  }));
+                } else if (currentEvent === 'token' && payload.text) {
+                  updateLastAssistant(m => ({
+                    ...m,
+                    text: (m.text || '') + payload.text
+                  }));
+                } else if (currentEvent === 'done') {
+                  updateLastAssistant(m => ({
+                    ...m,
+                    text: payload.answer || m.text,
+                    thoughts: payload.agentThoughts || m.thoughts,
+                    files: payload.referencedFiles || m.files,
+                    engine: payload.engine || m.engine,
+                    latencyMs: payload.latencyMs,
+                    totalTokens: payload.totalTokens,
+                    createdAt: new Date().toISOString()
+                  }));
+                } else if (currentEvent === 'error') {
+                  updateLastAssistant(m => ({
+                    ...m,
+                    text: 'Error: ' + (payload.message || 'Streaming failed.')
+                  }));
+                }
+              } catch {}
+            } else if (line === '') {
+              currentEvent = 'message';
+            }
+          }
+        }
+        return;
+      }
+
+      // Fallback to standard JSON endpoint if SSE is unavailable
       const res = await fetch(`${API_BASE}/api/v1/repositories/${analysis.repositoryId}/chat`, {
         method: 'POST',
         headers: {
@@ -1127,25 +1224,27 @@ export function App() {
       try { data = rawText ? JSON.parse(rawText) : {}; } catch { data = { message: rawText }; }
 
       if (res.ok) {
-        setChatMessages(prev => [
-          ...prev,
-          {
-            role: 'assistant',
-            text: data.answer,
-            thoughts: data.agentThoughts,
-            files: data.referencedFiles,
-            engine: data.engine,
-            createdAt: new Date().toISOString()
-          }
-        ]);
+        updateLastAssistant(() => ({
+          role: 'assistant',
+          text: data.answer,
+          thoughts: data.agentThoughts,
+          files: data.referencedFiles,
+          engine: data.engine,
+          latencyMs: data.latencyMs,
+          totalTokens: data.totalTokens,
+          createdAt: new Date().toISOString()
+        }));
       } else {
-        setChatMessages(prev => [
-          ...prev,
-          { role: 'assistant', text: 'Error: ' + (data.message || `Server error (${res.status}). Verify backend is running.`) }
-        ]);
+        updateLastAssistant(m => ({
+          ...m,
+          text: 'Error: ' + (data.message || `Server error (${res.status}). Verify backend is running.`)
+        }));
       }
     } catch (err: any) {
-      setChatMessages(prev => [...prev, { role: 'assistant', text: 'Network connection failed. Please verify backend is running on port 8080.' }]);
+      updateLastAssistant(m => ({
+        ...m,
+        text: 'Network connection failed. Please verify backend is running on port 8080.'
+      }));
     } finally {
       setChatLoading(false);
     }
@@ -2002,7 +2101,11 @@ export function App() {
                         </div>
                       ) : (
                         /* Normal Conversation Message Flow */
-                        chatMessages.map((m, idx) => (
+                        chatMessages.map((m, idx) => {
+                          if (m.role === 'assistant' && !m.text && chatLoading && idx === chatMessages.length - 1) {
+                            return null;
+                          }
+                          return (
                           <div
                             key={idx}
                             className={`flex items-start gap-2.5 sm:gap-3.5 min-w-0 ${
@@ -2091,13 +2194,15 @@ export function App() {
                                 </div>
                               )}
 
-                              {/* Message Footer: Engine & IST Timestamp */}
+                              {/* Message Footer: Engine, Latency, Tokens & IST Timestamp */}
                               <div className={`mt-2 text-[10px] font-mono flex items-center flex-wrap gap-x-2 gap-y-0.5 text-[#998D92] ${
                                 m.role === 'user' ? 'justify-end' : 'justify-start'
                               }`}>
                                 {m.role === 'assistant' && (
                                   <>
-                                    <span>{m.engine || (geminiActive ? 'Gemini 3.5 Flash' : 'Gitly AI Engine')}</span>
+                                    <span>{m.engine || (geminiActive ? 'Gemini 3.5 Flash-Lite' : 'Gitly AI Engine')}</span>
+                                    {m.latencyMs ? <span>• {m.latencyMs}ms</span> : null}
+                                    {m.totalTokens && m.totalTokens > 0 ? <span>• {m.totalTokens} tok</span> : null}
                                     <span>•</span>
                                   </>
                                 )}
@@ -2105,11 +2210,12 @@ export function App() {
                               </div>
                             </div>
                           </div>
-                        ))
+                          );
+                        })
                       )}
 
-                      {/* Assistant Typing Bubble */}
-                      {chatLoading && (
+                      {/* Assistant Typing Bubble (only before first streamed token arrives) */}
+                      {chatLoading && !chatMessages[chatMessages.length - 1]?.text && (
                         <div className="flex items-start gap-2.5 sm:gap-3.5 justify-start">
                           <div className="relative w-7 h-7 sm:w-8 sm:h-8 rounded-xl sm:rounded-2xl bg-gradient-to-b from-[#966874] to-[#895C68] flex items-center justify-center text-white shrink-0 mt-0.5 shadow-[0_4px_12px_rgba(137,92,104,0.25)] overflow-hidden">
                             <Bot className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-white" />

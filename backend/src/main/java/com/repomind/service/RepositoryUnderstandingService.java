@@ -16,6 +16,7 @@ import com.repomind.repository.RepositoryEntityRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
@@ -41,6 +42,7 @@ public class RepositoryUnderstandingService {
     private final ChatSessionRepository chatSessionRepository;
     private final ChatMessageRepository chatMessageRepository;
     private final CachePruningService cachePruningService;
+    private final VectorRagService vectorRagService;
 
     private final Map<String, RepositoryAnalysisResult> analysisStore = new ConcurrentHashMap<>();
     private final Map<String, Path> repoPathStore = new ConcurrentHashMap<>();
@@ -62,12 +64,25 @@ public class RepositoryUnderstandingService {
     );
 
     public RepositoryAnalysisResult analyzeRepository(String repositoryUrl, String branch) {
-        return analyzeRepository(repositoryUrl, branch, "default");
+        return analyzeRepository(repositoryUrl, branch, "default", false);
     }
 
     public RepositoryAnalysisResult analyzeRepository(String repositoryUrl, String branch, String sessionToken) {
+        return analyzeRepository(repositoryUrl, branch, sessionToken, false);
+    }
+
+    public RepositoryAnalysisResult analyzeRepository(String repositoryUrl, String branch, String sessionToken, boolean forceRefresh) {
         String fullName = gitHubService.extractRepoFullName(repositoryUrl);
         String repoId = UUID.nameUUIDFromBytes(fullName.toLowerCase().getBytes()).toString();
+        String normalizedBranch = (branch != null && !branch.isBlank()) ? branch.trim() : "default";
+
+        if (!forceRefresh) {
+            RepositoryAnalysisResult cached = findCachedAnalysis(repoId, normalizedBranch);
+            if (cached != null) {
+                log.info("Returning cached analysis for {} (branch={})", fullName, normalizedBranch);
+                return cached;
+            }
+        }
 
         Path rootPath = gitHubService.cloneRepository(repoId, repositoryUrl, branch);
         repoPathStore.put(repoId, rootPath);
@@ -114,9 +129,6 @@ public class RepositoryUnderstandingService {
         // Build Dynamic GitDiagram-style Architecture Data with real file-to-file import edges
         ArchitectureData architecture = buildArchitecture(fullName, primaryLanguage, frameworks, components, apis, dbInfo);
 
-        // Workflows removed as requested by user
-        List<WorkflowDiagram> workflows = Collections.emptyList();
-
         // Build Project Overview (enriched by Gemini AI + deep code inspection)
         ProjectOverview overview = buildOverview(fullName, primaryLanguage, langCounts, frameworks, components, apis, dbInfo, rootPath, fileContentsMap);
 
@@ -147,7 +159,6 @@ public class RepositoryUnderstandingService {
                 .agentThinkingSteps(agentSteps)
                 .fileTree(tree)
                 .architecture(architecture)
-                .workflows(workflows)
                 .components(components)
                 .apis(apis)
                 .databaseInfo(dbInfo)
@@ -155,6 +166,16 @@ public class RepositoryUnderstandingService {
                 .build();
 
         analysisStore.put(repoId, result);
+
+        // Index code chunks into Neon pgvector (if Gemini embeddings are configured)
+        try {
+            int indexed = vectorRagService.indexRepository(repoId, fileContentsMap);
+            if (indexed > 0) {
+                log.info("Indexed {} semantic chunks for repository {}", indexed, fullName);
+            }
+        } catch (Exception e) {
+            log.warn("Semantic vector indexing skipped for {}: {}", fullName, e.getMessage());
+        }
 
         // Persist to PostgreSQL database for historical tracking & cache
         try {
@@ -280,7 +301,6 @@ public class RepositoryUnderstandingService {
                         .components(components)
                         .apis(apis)
                         .databaseInfo(dbInfo)
-                        .workflows(Collections.emptyList())
                         .build();
 
                 analysisStore.put(repoId, restored);
@@ -294,6 +314,24 @@ public class RepositoryUnderstandingService {
         }
 
         throw new IllegalArgumentException("Repository analysis not found for ID: " + repoId);
+    }
+
+    private RepositoryAnalysisResult findCachedAnalysis(String repoId, String normalizedBranch) {
+        try {
+            RepositoryAnalysisResult existing = getAnalysis(repoId);
+            String existingBranch = (existing.getBranch() != null && !existing.getBranch().isBlank())
+                    ? existing.getBranch().trim() : "default";
+            if (!existingBranch.equalsIgnoreCase(normalizedBranch)) {
+                return null;
+            }
+            Path localPath = repoPathStore.get(repoId);
+            if (localPath == null || !Files.exists(localPath)) {
+                return null;
+            }
+            return existing;
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
     }
 
     public List<RepositoryAnalysisResult> listAllAnalyzed() {
@@ -321,6 +359,7 @@ public class RepositoryUnderstandingService {
         analysisStore.remove(repoId);
         repoFileContentsStore.remove(repoId);
 
+        vectorRagService.deleteRepositoryChunks(repoId);
         cachePruningService.clearRepositoryCache(repoId, memPath);
         log.info("Cleared cache and pruned records for repository: {}", repoId);
     }
@@ -406,20 +445,34 @@ public class RepositoryUnderstandingService {
                 .distinct()
                 .toList();
 
-        // Rank all components/files by relevance to the specific question
+        // Rank all components/files by lexical relevance to the specific question
         List<ComponentItem> rankedComponents = rankComponentsForQuestion(repo, fileContents, qLower, queryTokens);
 
-        List<String> matchedFiles = rankedComponents.stream()
-                .limit(6)
-                .map(ComponentItem::getFilePath)
-                .collect(Collectors.toCollection(ArrayList::new));
+        // Hybrid RAG: merge semantic pgvector chunks with lexical component matches
+        List<VectorRagService.RetrievedChunk> vectorChunks = vectorRagService.searchSimilarChunks(repoId, qClean, 5);
+
+        Set<String> matchedSet = new LinkedHashSet<>();
+        for (VectorRagService.RetrievedChunk vc : vectorChunks) {
+            matchedSet.add(vc.filePath());
+        }
+        rankedComponents.stream().limit(6).map(ComponentItem::getFilePath).forEach(matchedSet::add);
+        List<String> matchedFiles = matchedSet.stream().limit(6).collect(Collectors.toCollection(ArrayList::new));
 
         if (matchedFiles.isEmpty() && !repo.getComponents().isEmpty()) {
             repo.getComponents().stream().limit(4).forEach(c -> matchedFiles.add(c.getFilePath()));
         }
 
         StringBuilder codeSnippets = new StringBuilder();
+        if (!vectorChunks.isEmpty()) {
+            codeSnippets.append("\nSEMANTICALLY RETRIEVED CODE CHUNKS (pgvector):\n");
+            for (VectorRagService.RetrievedChunk vc : vectorChunks) {
+                codeSnippets.append(String.format("\n--- [similarity=%.2f] %s ---\n%s\n",
+                        vc.score(), vc.filePath(), vc.content()));
+            }
+        }
         for (String filePath : matchedFiles) {
+            boolean alreadyIncluded = vectorChunks.stream().anyMatch(vc -> vc.filePath().equals(filePath));
+            if (alreadyIncluded) continue;
             String content = getFileContent(rootPath, fileContents, filePath);
             if (content != null && !content.isBlank()) {
                 String excerpt = extractRelevantCodeSnippet(content, queryTokens, 1800);
@@ -431,6 +484,10 @@ public class RepositoryUnderstandingService {
         List<String> agentThoughts = new ArrayList<>();
         agentThoughts.add("Analyzed question: \"" + qClean + "\"");
         agentThoughts.add("Extracted core search tokens: " + (queryTokens.isEmpty() ? "[codebase overview]" : queryTokens));
+        if (!vectorChunks.isEmpty()) {
+            agentThoughts.add("Hybrid RAG retrieved " + vectorChunks.size() + " semantic chunks from "
+                    + (vectorRagService.isPgVectorReady() ? "Neon pgvector" : "vector store"));
+        }
         agentThoughts.add("Scanned " + repo.getComponents().size() + " components and " + repo.getApis().size() + " endpoints in " + repo.getRepositoryName());
         agentThoughts.add("Gathered source code excerpts from: " + matchedFiles);
 
@@ -465,13 +522,25 @@ public class RepositoryUnderstandingService {
             }
         }
 
-        String aiAnswer = geminiService.generateChat(systemPrompt, historyList, qClean, request.getApiKey());
-        String engineModel;
+        java.util.function.Function<GeminiAIService.ToolCallRequest, String> toolExecutor = tc ->
+                executeAgentToolCall(tc, rootPath, fileContents);
 
-        if (aiAnswer != null && !aiAnswer.isBlank()) {
-            engineModel = "Google Gemini AI (Live)";
-            agentThoughts.add("Generated live conversational response via Google Gemini AI model.");
-            aiAnswer = sanitizeMermaidBlocksInMarkdown(aiAnswer);
+        GeminiAIService.ChatResponse geminiResponse = geminiService.generateChatWithMetadata(
+                systemPrompt, historyList, qClean, request.getApiKey(), toolExecutor, agentThoughts);
+        String aiAnswer;
+        String engineModel;
+        int promptTokens = 0;
+        int completionTokens = 0;
+        int totalTokens = 0;
+
+        if (geminiResponse != null && geminiResponse.text() != null && !geminiResponse.text().isBlank()) {
+            engineModel = "Google Gemini (" + geminiResponse.model() + ")";
+            promptTokens = geminiResponse.promptTokens();
+            completionTokens = geminiResponse.completionTokens();
+            totalTokens = geminiResponse.totalTokens();
+            agentThoughts.add("Generated live conversational response via " + geminiResponse.model()
+                    + (totalTokens > 0 ? " (" + totalTokens + " tokens)" : "") + ".");
+            aiAnswer = sanitizeMermaidBlocksInMarkdown(geminiResponse.text());
         } else {
             engineModel = "Gitly AI Reasoning Engine";
             agentThoughts.add("Synthesized code-backed answer from repository source files and AST models.");
@@ -480,7 +549,212 @@ public class RepositoryUnderstandingService {
 
         int latencyMs = (int) (System.currentTimeMillis() - startTime);
 
-        // Persist prompt and response to PostgreSQL database
+        persistChatTurn(repoId, sessionToken, qClean, aiAnswer, agentThoughts, matchedFiles,
+                engineModel, latencyMs, promptTokens, completionTokens, totalTokens);
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("repositoryId", repoId);
+        result.put("question", qClean);
+        result.put("answer", aiAnswer);
+        result.put("agentThoughts", agentThoughts);
+        result.put("referencedFiles", matchedFiles);
+        result.put("engine", engineModel);
+        result.put("latencyMs", latencyMs);
+        result.put("promptTokens", promptTokens);
+        result.put("completionTokens", completionTokens);
+        result.put("totalTokens", totalTokens);
+        return result;
+    }
+
+    /**
+     * Streams a chat response over Server-Sent Events (SSE) with real-time tokens and persists final metrics.
+     */
+    public void streamChatQuestion(String repoId, ChatRequest request, String sessionToken, SseEmitter emitter) {
+        long startTime = System.currentTimeMillis();
+        try {
+            RepositoryAnalysisResult repo = getAnalysis(repoId);
+            Path rootPath = repoPathStore.get(repoId);
+            Map<String, String> fileContents = repoFileContentsStore.getOrDefault(repoId, Map.of());
+
+            String qClean = request.getQuestion() == null ? "" : request.getQuestion().trim();
+            String qLower = qClean.toLowerCase();
+
+            if (request.getApiKey() != null && !request.getApiKey().isBlank()) {
+                geminiService.setRuntimeApiKey(request.getApiKey());
+            }
+
+            List<String> queryTokens = Arrays.stream(qLower.split("[^a-z0-9_./-]+"))
+                    .filter(t -> t.length() >= 2 && !STOP_WORDS.contains(t))
+                    .distinct()
+                    .toList();
+
+            List<ComponentItem> rankedComponents = rankComponentsForQuestion(repo, fileContents, qLower, queryTokens);
+            List<VectorRagService.RetrievedChunk> vectorChunks = vectorRagService.searchSimilarChunks(repoId, qClean, 5);
+
+            Set<String> matchedSet = new LinkedHashSet<>();
+            for (VectorRagService.RetrievedChunk vc : vectorChunks) {
+                matchedSet.add(vc.filePath());
+            }
+            rankedComponents.stream().limit(6).map(ComponentItem::getFilePath).forEach(matchedSet::add);
+            List<String> matchedFiles = matchedSet.stream().limit(6).collect(Collectors.toCollection(ArrayList::new));
+
+            if (matchedFiles.isEmpty() && !repo.getComponents().isEmpty()) {
+                repo.getComponents().stream().limit(4).forEach(c -> matchedFiles.add(c.getFilePath()));
+            }
+
+            StringBuilder codeSnippets = new StringBuilder();
+            if (!vectorChunks.isEmpty()) {
+                codeSnippets.append("\nSEMANTICALLY RETRIEVED CODE CHUNKS (pgvector):\n");
+                for (VectorRagService.RetrievedChunk vc : vectorChunks) {
+                    codeSnippets.append(String.format("\n--- [similarity=%.2f] %s ---\n%s\n",
+                            vc.score(), vc.filePath(), vc.content()));
+                }
+            }
+            for (String filePath : matchedFiles) {
+                if (vectorChunks.stream().anyMatch(vc -> vc.filePath().equals(filePath))) continue;
+                String content = getFileContent(rootPath, fileContents, filePath);
+                if (content != null && !content.isBlank()) {
+                    codeSnippets.append("\n--- File: ").append(filePath).append(" ---\n")
+                            .append(extractRelevantCodeSnippet(content, queryTokens, 1800)).append("\n");
+                }
+            }
+
+            List<String> agentThoughts = new ArrayList<>();
+            agentThoughts.add("Analyzed question: \"" + qClean + "\"");
+            agentThoughts.add("Extracted core search tokens: " + (queryTokens.isEmpty() ? "[codebase overview]" : queryTokens));
+            if (!vectorChunks.isEmpty()) {
+                agentThoughts.add("Hybrid RAG retrieved " + vectorChunks.size() + " semantic chunks from "
+                        + (vectorRagService.isPgVectorReady() ? "Neon pgvector" : "vector store"));
+            }
+            agentThoughts.add("Gathered source code excerpts from: " + matchedFiles);
+
+            // Emit initial metadata event
+            emitter.send(SseEmitter.event().name("meta").data(Map.of(
+                    "agentThoughts", agentThoughts,
+                    "referencedFiles", matchedFiles
+            )));
+
+            String systemPrompt = buildChatSystemPrompt(repo, rankedComponents, codeSnippets.toString());
+            List<Map<String, String>> historyList = new ArrayList<>();
+            if (request.getHistory() != null) {
+                for (ChatRequest.HistoryItem h : request.getHistory()) {
+                    if (h.getText() != null && !h.getText().isBlank()) {
+                        historyList.add(Map.of("role", h.getRole(), "text", h.getText()));
+                    }
+                }
+            }
+
+            GeminiAIService.ChatResponse streamRes = geminiService.streamChat(
+                    systemPrompt, historyList, qClean, request.getApiKey(),
+                    token -> {
+                        try {
+                            emitter.send(SseEmitter.event().name("token").data(Map.of("text", token)));
+                        } catch (Exception ignored) {}
+                    }
+            );
+
+            String finalAnswer;
+            String engineModel;
+            int promptTokens = 0, completionTokens = 0, totalTokens = 0;
+
+            if (streamRes != null && streamRes.text() != null && !streamRes.text().isBlank()) {
+                engineModel = "Google Gemini (" + streamRes.model() + ")";
+                promptTokens = streamRes.promptTokens();
+                completionTokens = streamRes.completionTokens();
+                totalTokens = streamRes.totalTokens();
+                finalAnswer = sanitizeMermaidBlocksInMarkdown(streamRes.text());
+                agentThoughts.add("Streamed live response via " + streamRes.model()
+                        + (totalTokens > 0 ? " (" + totalTokens + " tokens)" : "") + ".");
+            } else {
+                engineModel = "Gitly AI Reasoning Engine";
+                agentThoughts.add("Synthesized code-backed answer from repository source files and AST models.");
+                finalAnswer = buildDynamicAgentAnswer(repo, rootPath, fileContents, qClean, qLower, queryTokens, rankedComponents, matchedFiles);
+                emitter.send(SseEmitter.event().name("token").data(Map.of("text", finalAnswer)));
+            }
+
+            int latencyMs = (int) (System.currentTimeMillis() - startTime);
+            persistChatTurn(repoId, sessionToken, qClean, finalAnswer, agentThoughts, matchedFiles,
+                    engineModel, latencyMs, promptTokens, completionTokens, totalTokens);
+
+            emitter.send(SseEmitter.event().name("done").data(Map.of(
+                    "answer", finalAnswer,
+                    "agentThoughts", agentThoughts,
+                    "referencedFiles", matchedFiles,
+                    "engine", engineModel,
+                    "latencyMs", latencyMs,
+                    "promptTokens", promptTokens,
+                    "completionTokens", completionTokens,
+                    "totalTokens", totalTokens
+            )));
+            emitter.complete();
+        } catch (Exception e) {
+            try {
+                emitter.send(SseEmitter.event().name("error").data(Map.of("message", e.getMessage() != null ? e.getMessage() : "Stream failed")));
+            } catch (Exception ignored) {}
+            emitter.completeWithError(e);
+        }
+    }
+
+    private String buildChatSystemPrompt(RepositoryAnalysisResult repo, List<ComponentItem> rankedComponents, String codeSnippets) {
+        return "You are Gitly AI, an expert Senior Software Engineer and Codebase Intelligence Assistant.\n"
+                + "You are helping a software engineer deeply understand this GitHub repository: " + repo.getRepositoryName() + ".\n\n"
+                + "CODEBASE PROFILE:\n"
+                + "- Primary Languages: " + repo.getLanguageDistribution() + "\n"
+                + "- Frameworks & Tools: " + (repo.getDetectedFrameworks().isEmpty() ? "Standard" : String.join(", ", repo.getDetectedFrameworks())) + "\n"
+                + "- Database & Storage: " + repo.getDatabaseInfo().getDatabaseTechnology() + " | Models: " + repo.getDatabaseInfo().getDetectedModels() + "\n"
+                + "- Project Overview: " + repo.getOverview().getPurpose() + "\n"
+                + "- High-level Architecture: " + repo.getArchitecture().getExplanation() + "\n\n"
+                + "RELEVANT MODULES & COMPONENTS:\n"
+                + rankedComponents.stream().limit(8).map(c -> "- " + c.getFilePath() + " (" + c.getCategory() + "): " + c.getResponsibility()).collect(Collectors.joining("\n")) + "\n\n"
+                + "RELEVANT FUNCTIONS & APIS IN CODEBASE:\n"
+                + repo.getApis().stream().limit(15).map(a -> "- [" + a.getMethod() + "] " + a.getPath() + " (" + a.getFilePath() + "): " + a.getDescription()).collect(Collectors.joining("\n")) + "\n"
+                + (codeSnippets != null && !codeSnippets.isBlank() ? "\nACTUAL SOURCE CODE SNIPPETS FROM REPOSITORY:\n" + codeSnippets : "") + "\n\n"
+                + "RESPONSE INSTRUCTIONS:\n"
+                + "1. Answer the user's specific question directly, thoroughly, and clearly.\n"
+                + "2. Reference actual file names, function names, classes, and logic from this repository.\n"
+                + "3. When describing how something works, break down the step-by-step execution flow.\n"
+                + "4. Use GitHub-Flavored Markdown with syntax-highlighted code blocks.\n"
+                + "5. DIAGRAM GENERATION: When asked for a diagram, output valid Mermaid inside ```mermaid ... ``` with single-word subgraph IDs (`subgraph DomainModel [\"Domain Model\"]`), quoted labels containing special characters, and quoted multi-word ER relationship labels.\n"
+                + "6. Do not include raw HTML.";
+    }
+
+    private String executeAgentToolCall(GeminiAIService.ToolCallRequest tc, Path rootPath, Map<String, String> fileContents) {
+        if (tc == null) return "";
+        if ("read_file".equals(tc.name())) {
+            String path = String.valueOf(tc.args().getOrDefault("path", "")).trim();
+            String content = getFileContent(rootPath, fileContents, path);
+            if (content == null || content.isBlank()) {
+                return "File not found: " + path;
+            }
+            return content.length() > 4000 ? content.substring(0, 4000) + "\n... [truncated]" : content;
+        }
+        if ("search_code".equals(tc.name())) {
+            String kw = String.valueOf(tc.args().getOrDefault("keyword", "")).trim().toLowerCase();
+            if (kw.isEmpty()) return "Empty keyword";
+            List<String> hits = new ArrayList<>();
+            for (Map.Entry<String, String> entry : fileContents.entrySet()) {
+                if (entry.getValue() != null && entry.getValue().toLowerCase().contains(kw)) {
+                    hits.add(entry.getKey());
+                    if (hits.size() >= 10) break;
+                }
+            }
+            return hits.isEmpty() ? "No files matched '" + kw + "'" : "Matched files: " + String.join(", ", hits);
+        }
+        return "Unknown tool: " + tc.name();
+    }
+
+    private void persistChatTurn(
+            String repoId,
+            String sessionToken,
+            String qClean,
+            String aiAnswer,
+            List<String> agentThoughts,
+            List<String> matchedFiles,
+            String engineModel,
+            int latencyMs,
+            int promptTokens,
+            int completionTokens,
+            int totalTokens) {
         try {
             String token = (sessionToken != null && !sessionToken.isBlank()) ? sessionToken : "anonymous";
             ChatSessionEntity session = chatSessionRepository
@@ -515,22 +789,48 @@ public class RepositoryUnderstandingService {
                     .referencedFilesJson(objectMapper.writeValueAsString(matchedFiles))
                     .engine(engineModel)
                     .latencyMs(latencyMs)
+                    .promptTokens(promptTokens > 0 ? promptTokens : null)
+                    .completionTokens(completionTokens > 0 ? completionTokens : null)
+                    .totalTokens(totalTokens > 0 ? totalTokens : null)
                     .createdAt(Instant.now())
                     .build();
             chatMessageRepository.saveAndFlush(assistantMsg);
-            log.info("Persisted user & assistant chat messages into session {} (token: {})", session.getId(), token);
         } catch (Exception e) {
             log.warn("Failed to persist chat message to database: {}", e.getMessage(), e);
         }
+    }
 
-        return Map.of(
-                "repositoryId", repoId,
-                "question", qClean,
-                "answer", aiAnswer,
-                "agentThoughts", agentThoughts,
-                "referencedFiles", matchedFiles,
-                "engine", engineModel
-        );
+    public Map<String, Object> getObservabilityMetrics() {
+        long repoCount = repoEntityRepository.count();
+        List<ChatMessageEntity> allMsgs = chatMessageRepository.findAll();
+        List<ChatMessageEntity> assistantMsgs = allMsgs.stream()
+                .filter(m -> "assistant".equalsIgnoreCase(m.getRole()))
+                .toList();
+
+        double avgLatency = assistantMsgs.stream()
+                .filter(m -> m.getLatencyMs() != null && m.getLatencyMs() > 0)
+                .mapToInt(ChatMessageEntity::getLatencyMs)
+                .average()
+                .orElse(0.0);
+
+        long promptTokens = assistantMsgs.stream().filter(m -> m.getPromptTokens() != null).mapToLong(ChatMessageEntity::getPromptTokens).sum();
+        long completionTokens = assistantMsgs.stream().filter(m -> m.getCompletionTokens() != null).mapToLong(ChatMessageEntity::getCompletionTokens).sum();
+        long totalTokens = assistantMsgs.stream().filter(m -> m.getTotalTokens() != null).mapToLong(ChatMessageEntity::getTotalTokens).sum();
+        long geminiCount = assistantMsgs.stream().filter(m -> m.getEngine() != null && m.getEngine().contains("Gemini")).count();
+        long localFallbackCount = assistantMsgs.stream().filter(m -> m.getEngine() != null && m.getEngine().contains("Reasoning Engine")).count();
+
+        Map<String, Object> metrics = new LinkedHashMap<>();
+        metrics.put("repositoriesAnalyzed", repoCount);
+        metrics.put("totalAssistantResponses", assistantMsgs.size());
+        metrics.put("averageLatencyMs", Math.round(avgLatency));
+        metrics.put("promptTokens", promptTokens);
+        metrics.put("completionTokens", completionTokens);
+        metrics.put("totalTokens", totalTokens);
+        metrics.put("geminiResponses", geminiCount);
+        metrics.put("localFallbackResponses", localFallbackCount);
+        metrics.put("vectorChunksIndexed", vectorRagService.getTotalIndexedChunks());
+        metrics.put("pgVectorEnabled", vectorRagService.isPgVectorReady());
+        return metrics;
     }
 
     public List<Map<String, Object>> getChatHistory(String repoId, String sessionToken) {

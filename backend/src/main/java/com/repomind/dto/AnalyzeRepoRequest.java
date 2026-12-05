@@ -14,5 +14,6 @@ public class AnalyzeRepoRequest {
     @NotBlank(message = "GitHub repository URL is required")
     private String repositoryUrl;
     private String branch;
+    private boolean forceRefresh;
 }
 

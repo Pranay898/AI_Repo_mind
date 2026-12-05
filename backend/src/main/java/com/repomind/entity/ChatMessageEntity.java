@@ -42,6 +42,15 @@ public class ChatMessageEntity {
     @Column(name = "latency_ms")
     private Integer latencyMs;
 
+    @Column(name = "prompt_tokens")
+    private Integer promptTokens;
+
+    @Column(name = "completion_tokens")
+    private Integer completionTokens;
+
+    @Column(name = "total_tokens")
+    private Integer totalTokens;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 }

@@ -1,5 +1,7 @@
 package com.repomind.dto;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -31,6 +33,7 @@ public class RepositoryAnalysisResult {
     private Map<String, Integer> languageDistribution;
     @Builder.Default
     private List<String> detectedFrameworks = new ArrayList<>();
+    @JsonIgnore
     @Builder.Default
     private List<DependencyItem> dependencies = new ArrayList<>();
     @Builder.Default
@@ -43,22 +46,20 @@ public class RepositoryAnalysisResult {
     // Feature D: Visual Architecture
     private ArchitectureData architecture;
 
-    // Feature F: Application Workflows
-    @Builder.Default
-    private List<WorkflowDiagram> workflows = new ArrayList<>();
-
-    // Feature G: Component Explorer
+    // Internal-only metadata used by AI Copilot (/chat & /chat/stream) and DB persistence;
+    // omitted from /analyze response because the UI renders these on-demand via Copilot.
+    @JsonIgnore
     @Builder.Default
     private List<ComponentItem> components = new ArrayList<>();
 
-    // Feature H: API Explorer
+    @JsonIgnore
     @Builder.Default
     private List<ApiEndpointItem> apis = new ArrayList<>();
 
     // Feature I: Database & Data Flow
     private DatabaseInfo databaseInfo;
 
-    // Feature J: New Joiner Learning Guide
+    @JsonIgnore
     @Builder.Default
     private List<OnboardingDay> onboardingGuide = new ArrayList<>();
 
@@ -73,6 +74,7 @@ public class RepositoryAnalysisResult {
         private String architectureSummary;
         private List<String> mainModules;
 
+        @JsonIgnore
         public String getPrimaryLanguage() {
             return applicationType;
         }
@@ -88,7 +90,9 @@ public class RepositoryAnalysisResult {
         private String type; // FILE or DIRECTORY
         private String language;
         private long sizeBytes;
+        @JsonIgnore
         private String roleSummary;
+        @JsonInclude(JsonInclude.Include.NON_EMPTY)
         @Builder.Default
         private List<FileNode> children = new ArrayList<>();
     }
@@ -99,11 +103,13 @@ public class RepositoryAnalysisResult {
     @AllArgsConstructor
     public static class ArchitectureData {
         private String mermaidDiagram;
+        @JsonIgnore
         private String mermaidChart;
         private String explanation;
         @Builder.Default
         private List<ArchitectureLayer> layers = new ArrayList<>();
 
+        @JsonIgnore
         public String getMermaidChart() {
             return (mermaidChart != null && !mermaidChart.isBlank()) ? mermaidChart : mermaidDiagram;
         }
@@ -122,28 +128,9 @@ public class RepositoryAnalysisResult {
         private String responsibility;
         private List<String> relatedFiles;
 
+        @JsonIgnore
         public String getDescription() {
             return responsibility;
-        }
-    }
-
-    @Data
-    @Builder
-    @NoArgsConstructor
-    @AllArgsConstructor
-    public static class WorkflowDiagram {
-        private String title;
-        private String description;
-        private String mermaidCode;
-        private String mermaidChart;
-        private List<String> steps;
-
-        public String getMermaidChart() {
-            return (mermaidChart != null && !mermaidChart.isBlank()) ? mermaidChart : mermaidCode;
-        }
-
-        public String getMermaidCode() {
-            return (mermaidCode != null && !mermaidCode.isBlank()) ? mermaidCode : mermaidChart;
         }
     }
 
