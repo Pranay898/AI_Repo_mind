@@ -31,21 +31,21 @@ public class GeminiAIService {
     // Cache discovered models per API key
     private final Map<String, List<String>> discoveredModelsCache = new ConcurrentHashMap<>();
 
-    // Fallback models in priority order: prioritizing high-availability standard Flash models
+    private static final int MAX_FALLBACK_ATTEMPTS = 3;
+
+    // Fallback models in priority order: prioritizing high-quota Flash-Lite models (15 RPM / 500 RPD)
     private static final String[] STATIC_FALLBACK_MODELS = {
-            "gemini-3.5-flash",
             "gemini-3.5-flash-lite",
-            "gemini-2.5-flash",
             "gemini-3.1-flash-lite",
+            "gemini-3.5-flash",
             "gemini-3.8-flash",
-            "gemini-3.7-flash",
             "gemini-3.6-flash",
             "gemini-flash-latest"
     };
 
     public GeminiAIService(
             @Value("${gitly.gemini.api-key:${repomind.gemini.api-key:}}") String injectedKey,
-            @Value("${gitly.gemini.model:${repomind.gemini.model:gemini-3.5-flash}}") String configuredModel) {
+            @Value("${gitly.gemini.model:${repomind.gemini.model:gemini-3.5-flash-lite}}") String configuredModel) {
         this.configuredModel = configuredModel;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(15))
@@ -125,12 +125,18 @@ public class GeminiAIService {
         }
 
         List<String> modelsToTry = buildModelList(activeKey);
+        int limit = Math.min(modelsToTry.size(), MAX_FALLBACK_ATTEMPTS);
 
-        for (String model : modelsToTry) {
-            String res = invokeModel(model, prompt, activeKey);
-            if (res != null && !res.isBlank()) {
+        for (int i = 0; i < limit; i++) {
+            String model = modelsToTry.get(i);
+            InvocationResult result = invokeModel(model, prompt, activeKey);
+            if (result.locationBlocked) {
+                log.warn("Aborting Gemini fallback loop: server region is not supported for Gemini Free Tier API.");
+                return null;
+            }
+            if (result.text != null && !result.text.isBlank()) {
                 this.lastWorkingModel = model;
-                return res;
+                return result.text;
             }
         }
         return null;
@@ -151,12 +157,18 @@ public class GeminiAIService {
         }
 
         List<String> modelsToTry = buildModelList(activeKey);
+        int limit = Math.min(modelsToTry.size(), MAX_FALLBACK_ATTEMPTS);
 
-        for (String model : modelsToTry) {
-            String res = invokeChatModel(model, systemInstruction, history, question, activeKey);
-            if (res != null && !res.isBlank()) {
+        for (int i = 0; i < limit; i++) {
+            String model = modelsToTry.get(i);
+            InvocationResult result = invokeChatModel(model, systemInstruction, history, question, activeKey);
+            if (result.locationBlocked) {
+                log.warn("Aborting Gemini chat fallback loop: server region is not supported for Gemini Free Tier API.");
+                return null;
+            }
+            if (result.text != null && !result.text.isBlank()) {
                 this.lastWorkingModel = model;
-                return res;
+                return result.text;
             }
         }
         return null;
@@ -242,9 +254,10 @@ public class GeminiAIService {
                         if (supportsGenerate) {
                             String name = cleanModelName(m.path("name").asText(""));
                             if (!name.isBlank()) {
-                                // Filter out non-text/specialized models
+                                // Filter out non-text/specialized and retired models
                                 if (!name.contains("-tts") && !name.contains("-image") && !name.contains("-transcribe")
-                                        && !name.contains("lyria") && !name.contains("robotics") && !name.contains("computer-use")) {
+                                        && !name.contains("lyria") && !name.contains("robotics") && !name.contains("computer-use")
+                                        && !name.equals("gemini-2.5-flash") && !name.startsWith("gemini-2.0-") && !name.startsWith("gemini-1.5-")) {
                                     usable.add(name);
                                 }
                             }
@@ -269,13 +282,28 @@ public class GeminiAIService {
     private int scoreModel(String name) {
         int score = 0;
         if (name.contains("flash")) score += 20;
-        if (name.equals("gemini-3.5-flash")) score += 50;
-        else if (name.equals("gemini-3.5-flash-lite")) score += 45;
-        else if (name.equals("gemini-2.5-flash")) score += 40;
-        else if (name.equals("gemini-3.1-flash-lite")) score += 35;
-        else if (name.equals("gemini-3.8-flash")) score += 10; // lower score due to high demand spikes
+        if (name.equals("gemini-3.5-flash-lite")) score += 60;
+        else if (name.equals("gemini-3.1-flash-lite")) score += 55;
+        else if (name.equals("gemini-3.5-flash")) score += 40;
+        else if (name.equals("gemini-3.8-flash")) score += 10; // lower score due to 5 RPM limit
+        else if (name.equals("gemini-3.6-flash")) score += 10; // lower score due to 5 RPM limit
         else if (name.contains("preview")) score -= 5;
         return score;
+    }
+
+    private static final class InvocationResult {
+        final String text;
+        final boolean locationBlocked;
+
+        InvocationResult(String text, boolean locationBlocked) {
+            this.text = text;
+            this.locationBlocked = locationBlocked;
+        }
+    }
+
+    private boolean isLocationBlockedResponse(int statusCode, String body) {
+        return statusCode == 400 && body != null
+                && (body.contains("FAILED_PRECONDITION") || body.contains("location is not supported"));
     }
 
     private String cleanModelName(String raw) {
@@ -287,7 +315,7 @@ public class GeminiAIService {
         return s;
     }
 
-    private String invokeModel(String model, String prompt, String activeKey) {
+    private InvocationResult invokeModel(String model, String prompt, String activeKey) {
         String cleanModel = cleanModelName(model);
         try {
             String url = "https://generativelanguage.googleapis.com/v1beta/models/"
@@ -311,19 +339,22 @@ public class GeminiAIService {
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
 
             if (response.statusCode() == 200) {
-                return extractTextFromResponse(response.body());
+                return new InvocationResult(extractTextFromResponse(response.body()), false);
+            } else if (isLocationBlockedResponse(response.statusCode(), response.body())) {
+                log.warn("Gemini model {} blocked by region (HTTP 400 FAILED_PRECONDITION): {}", cleanModel, response.body());
+                return new InvocationResult(null, true);
             } else if (response.statusCode() == 503 || response.statusCode() == 429) {
-                log.warn("Gemini model {} returned HTTP {}: high demand/rate-limited, automatically failing over to next model...", cleanModel, response.statusCode());
+                log.warn("Gemini model {} returned HTTP {}: high demand/rate-limited, failing over to next model...", cleanModel, response.statusCode());
             } else {
                 log.warn("Gemini model {} returned HTTP {}: {}", cleanModel, response.statusCode(), response.body());
             }
         } catch (Exception e) {
             log.warn("Gemini model {} invocation failed: {}", cleanModel, e.getMessage());
         }
-        return null;
+        return new InvocationResult(null, false);
     }
 
-    private String invokeChatModel(
+    private InvocationResult invokeChatModel(
             String model,
             String systemInstruction,
             List<Map<String, String>> history,
@@ -379,9 +410,12 @@ public class GeminiAIService {
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
 
             if (response.statusCode() == 200) {
-                return extractTextFromResponse(response.body());
+                return new InvocationResult(extractTextFromResponse(response.body()), false);
+            } else if (isLocationBlockedResponse(response.statusCode(), response.body())) {
+                log.warn("Gemini chat model {} blocked by region (HTTP 400 FAILED_PRECONDITION): {}", cleanModel, response.body());
+                return new InvocationResult(null, true);
             } else if (response.statusCode() == 503 || response.statusCode() == 429) {
-                log.warn("Gemini chat model {} returned HTTP {}: high demand/rate-limited, automatically failing over to next model...", cleanModel, response.statusCode());
+                log.warn("Gemini chat model {} returned HTTP {}: high demand/rate-limited, failing over to next model...", cleanModel, response.statusCode());
             } else if (response.statusCode() == 400 && systemInstruction != null) {
                 // If model returns 400 because system_instruction isn't supported, retry with prepended prompt
                 String combinedPrompt = systemInstruction + "\n\nUser Question: " + question;
@@ -392,7 +426,7 @@ public class GeminiAIService {
         } catch (Exception e) {
             log.warn("Gemini chat model {} invocation failed: {}", cleanModel, e.getMessage());
         }
-        return null;
+        return new InvocationResult(null, false);
     }
 
     private String extractTextFromResponse(String responseBody) {
