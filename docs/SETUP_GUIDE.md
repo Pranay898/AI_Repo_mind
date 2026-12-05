@@ -1,6 +1,6 @@
 # Gitly AI — Setup & Run Guide
 
-**Gitly AI** is a lightweight, multi-language visual repository intelligence platform. It requires zero external databases (PostgreSQL, MySQL, or Redis are not required).
+**Gitly AI** is a multi-language visual repository intelligence platform powered by **Spring Boot 3.3**, **Neon PostgreSQL (`pgvector`)**, **Google Gemini API**, and **React 18**. *(For local offline testing without PostgreSQL, you can also run with `-Dspring-boot.run.profiles=dev` using H2 in-memory mode.)*
 
 ---
 
